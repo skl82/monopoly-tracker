@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { planHouses, spreadHouses, type GameState, type Txn } from "../src/game/rules.ts";
-import { act, answerBank, claimCenter, historyFor, newMoney, openBank, payCenter, parseAction, viewFor, type PhoneAction, type Table } from "../src/game/table.ts";
+import { act, answerBank, bustToBank, claimCenter, historyFor, newMoney, openBank, payCenter, parseAction, viewFor, type PhoneAction, type Table } from "../src/game/table.ts";
 
 const start = (): Table => ({
   requests: [],
@@ -294,4 +294,27 @@ test("money chips show only what's new, one per source", () => {
     ["-20 to the center", "-100 to the bank", "200 for passing GO", "70 from Ana"]
   );
   assert.deepEqual(newMoney(new Set(["1", "2"]), historyFor(old, players, "ben")), [], "undo shows nothing");
+});
+
+test("owing the bank or the pot more than they could raise takes a player out", () => {
+  const t = start();
+  const ben = t.game.players[1];
+  ben.cash = 60;
+  ben.properties = ["Baltic Avenue", "Mediterranean Avenue"];
+  t.game.levels = { "Baltic Avenue": 1 };
+  t.game.mortgages = { "Mediterranean Avenue": true };
+  t.requests = [{ id: "r", ownerId: "ana", payerId: "ben", property: "Boardwalk", amount: 50 }];
+  assert.equal(bustToBank(t, "ben", 115, "BANK").ok, false, "60 cash + 25 house + 30 mortgage covers it");
+  for (const to of ["BANK", "CENTER"] as const) {
+    const out = bustToBank(t, "ben", 116, to);
+    assert.ok(out.ok);
+    const { game, pot, requests } = out.table;
+    const after = game.players[1];
+    assert.deepEqual([after.cash, after.properties, after.out], [0, [], true]);
+    assert.equal(pot, to === "CENTER" ? 85 : 0);
+    assert.equal(game.levels["Baltic Avenue"], 0);
+    assert.equal(game.mortgages["Mediterranean Avenue"], undefined, "for sale without its mortgage");
+    assert.deepEqual([game.players[0], game.players[2], requests], [t.game.players[0], t.game.players[2], []]);
+    assert.match(historyFor(out.txns, game.players, "ben")[0].text, to === "CENTER" ? /to the center/ : /to the bank/);
+  }
 });

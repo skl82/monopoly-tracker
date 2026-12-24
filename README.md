@@ -16,7 +16,7 @@ A convenient dashboard for Monopoly nights. Instead of shuffling paper money, ev
 - **Dice, history, undo/redo:** an animated two-dice roller, plus a typed transaction log that undo and redo replay.
 - **Saves:** the current game autosaves on every change. Named saves keep the five most recent games.
 - **Phones:** players on the same Wi-Fi scan a code to see their own cash and properties, ask each other for rent, pay it, pay other players or the center pot, and mortgage. Houses and lifting a mortgage are requests the banker approves. The banker's browser runs the game and applies every change. See [Phones](#phones).
-- **Going out:** rent is paid in full or not at all. A player who is short sells houses and mortgages first. If that still can't cover it they're out, and the player they owe gets everything, as in the official rules.
+- **Going out:** rent is paid in full or not at all. A player who is short sells houses and mortgages first. If that still can't cover it they're out, and the player they owe gets everything, as in the official rules. Bills from the bank or center pot work the same way, except that the properties go back to the bank.
 - **Dark mode:** follows your system the first time, with a switch under Game Rules.
 - **Mobile layout:** below 768px the toolbar folds into a "Game controls" menu so it works on a phone at the table.
 

@@ -3,6 +3,8 @@
 // who sent it comes from the connection, and every amount is worked out here.
 
 import {
+  BANK,
+  CENTER,
   COLORS,
   changeHouses,
   getProperty,
@@ -47,9 +49,6 @@ export type BankRequest = { id: string; playerId: string } & (
 );
 
 export type Table = { game: GameState; requests: RentRequest[]; bank: BankRequest[]; /** Cash in the center pot. */ pot: number };
-
-/** Stands in for a player's id in history when money goes into or out of the center pot. */
-export const CENTER = "CENTER";
 
 export type PhoneAction =
   | { do: "rent"; payerId: string; property: string; dice?: number }
@@ -257,6 +256,14 @@ export function claimCenter(table: Table, playerId: string): TableOutcome {
   return potMove(table, playerId, -table.pot);
 }
 
+/** Takes out a player who can't cover what they owe the bank or the center pot. */
+export function bustToBank(table: Table, playerId: string, debt: number, to: typeof BANK | typeof CENTER): TableOutcome {
+  const gone = goBankrupt(table.game, playerId, to, debt);
+  if (!gone.ok) return gone;
+  const pot = to === CENTER ? table.pot + (gone.txns[0].amount ?? 0) : table.pot;
+  return { ok: true, table: { ...table, game: gone.game, pot, requests: withoutPlayer(table.requests, playerId) }, txns: gone.txns, notes: [] };
+}
+
 /** Bank requests that still make sense. One goes away by itself if the property changes hands or the mortgage is lifted some other way. */
 export const openBank = ({ game, bank }: Table) =>
   bank.filter((b) => {
@@ -321,7 +328,7 @@ const HISTORY_LINES = 100;
 
 /** What the banker's history says about one player, told from their side. Newest first, like the original. */
 export function historyFor(history: Txn[], players: Player[], playerId: string): HistoryLine[] {
-  const nameOf = (id?: string) => players.find((p) => p.id === id)?.name ?? "someone who left";
+  const nameOf = (id?: string) => id === BANK ? "the bank" : id === CENTER ? "the center" : players.find((p) => p.id === id)?.name ?? "someone who left";
   const line = (t: Txn): { text: string; amount: number; brief: string } | null => {
     const amount = t.amount ?? 0;
     // The + and - buttons only note the number, which the line already shows.

@@ -11,6 +11,10 @@ export type Player = {
   out?: boolean;
 };
 
+/** Stand in for a player's id in history: the bank, and the center pot. */
+export const BANK = "BANK";
+export const CENTER = "CENTER";
+
 export type Txn = {
   id: string;
   ts: number;
@@ -420,23 +424,25 @@ export function payPlayer(game: GameState, fromId: string, toId: string, amount:
 }
 
 /**
- * Out of the game, owing another player. Follows the official rules:
+ * Out of the game, owing another player, the bank or the center pot. Follows the official rules:
  * - houses and hotels go back to the bank at half price, and that cash goes to the creditor;
  * - the creditor gets all cash and every property, and mortgaged ones stay mortgaged;
  * - the creditor pays the bank 10% interest on each mortgaged property they receive
- *   (capped at the cash they have, so nobody goes below zero).
+ *   (capped at the cash they have, so nobody goes below zero);
+ * - owing the bank or the pot, the cash goes there and every property returns to the bank, free of its mortgage.
  */
 export function goBankrupt(game: GameState, playerId: string, creditorId: string, debt: number): Outcome {
   const player = playerById(game, playerId);
   const creditor = playerById(game, creditorId);
-  if (!player || !creditor || playerId === creditorId) return no("Pick two different players.");
-  if (player.out || creditor.out) return no(`${(player.out ? player : creditor).name} is out of the game.`);
+  const toBank = creditorId === BANK || creditorId === CENTER;
+  if (!player || (!creditor && !toBank) || playerId === creditorId) return no("Pick two different players.");
+  if (player.out || creditor?.out) return no(`${player.out ? player.name : creditor?.name} is out of the game.`);
   const most = mostTheyCanRaise(game, playerId);
   if (most >= debt) return no(`${player.name} can still raise ${money(most)}, which covers ${money(debt)}.`);
 
   const handedOver = player.cash + player.properties.reduce((sum, n) => sum + levelOf(game, n) * houseRefund(n), 0);
   const interestDue = player.properties.filter((n) => isMortgaged(game, n)).reduce((sum, n) => sum + mortgageInterest(n), 0);
-  const interest = Math.min(interestDue, creditor.cash + handedOver);
+  const interest = creditor ? Math.min(interestDue, creditor.cash + handedOver) : 0;
   const event = txn({
     kind: "bankrupt",
     playerId,
@@ -454,9 +460,12 @@ export function replayBankrupt(game: GameState, t: Txn): GameState {
   const passed = t.properties ?? [];
   const levels = { ...game.levels };
   for (const name of passed) levels[name] = 0;
+  const mortgages = { ...game.mortgages };
+  if (t.toId === BANK || t.toId === CENTER) for (const name of passed) delete mortgages[name];
   return {
     ...game,
     levels,
+    mortgages,
     players: game.players.map((p) => {
       if (p.id === t.playerId) return { ...p, cash: 0, properties: [], out: true };
       if (p.id === t.toId)

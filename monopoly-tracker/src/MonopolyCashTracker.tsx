@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { db, type SavedGame } from "./db";
 import * as rules from "./game/rules.ts";
-import { COLORS, PROPERTIES, getProperty, ownsFullSet, type ColorKey, type Outcome, type Player, type Txn } from "./game/rules.ts";
-import { CENTER, act, answerBank, claimCenter, payCenter, viewFor, withoutPlayer, type BankRequest, type PhoneAction, type RentRequest, type Table, type TableOutcome } from "./game/table.ts";
+import { BANK, CENTER, COLORS, PROPERTIES, getProperty, ownsFullSet, type ColorKey, type Outcome, type Player, type Txn } from "./game/rules.ts";
+import { act, answerBank, bustToBank, claimCenter, payCenter, viewFor, withoutPlayer, type BankRequest, type PhoneAction, type RentRequest, type Table, type TableOutcome } from "./game/table.ts";
 import DeviceToggle from "./phone/DeviceToggle";
 import PhonesPanel from "./phone/PhonesPanel";
 import Requests from "./phone/Requests";
@@ -321,7 +321,31 @@ export default function MonopolyCashTracker() {
     pushHistory({ id: crypto.randomUUID(), ts: Date.now(), kind: delta >= 0 ? "add" : "subtract", playerId, amount: Math.abs(delta), note });
   };
 
+  /** Whether they have the cash for a bill from the bank or the pot. If they never could, offers to take them out. */
+  const canPayBank = (playerId: string, amount: number, to: typeof BANK | typeof CENTER): boolean => {
+    const player = rules.playerById(tableRef.current.game, playerId);
+    if (!player) return false;
+    if (player.cash >= amount) return true;
+    const most = rules.mostTheyCanRaise(tableRef.current.game, playerId);
+    const owes = `${player.name} owes ${rules.money(amount)}`;
+    if (most >= amount) {
+      alert(`${owes} and has ${rules.money(player.cash)}. They need to raise ${rules.money(amount - player.cash)} more by selling houses or mortgaging.`);
+      return false;
+    }
+    const goesTo = to === CENTER ? "Their cash goes into the center pot" : "Their cash goes to the bank";
+    if (confirm(`${owes} and can raise ${rules.money(most)} at most, even after selling every house and mortgaging everything.\n\nTake ${player.name} out of the game? ${goesTo}, and their properties go back to the bank.`)) {
+      const outcome = settle(bustToBank(tableRef.current, playerId, amount, to));
+      if (!outcome.ok) alert(outcome.reason);
+    }
+    return false;
+  };
+
+  const adjustByBanker = (playerId: string, delta: number, note?: string) => {
+    if (delta >= 0 || canPayBank(playerId, -delta, BANK)) adjustCash(playerId, delta, note);
+  };
+
   const contributeToCenter = (playerId: string, amount: number) => {
+    if (!canPayBank(playerId, amount, CENTER)) return;
     const outcome = settle(payCenter(tableRef.current, playerId, amount));
     if (!outcome.ok) alert(outcome.reason);
   };
@@ -502,7 +526,7 @@ export default function MonopolyCashTracker() {
     let stCash = startingCash;
     let ps: Player[] = [];
     let lv: Record<string, number> = {};
-    const mg: Record<string, boolean> = {};
+    let mg: Record<string, boolean> = {};
     const seedTx = [...txns].reverse();
 
     for (const t of seedTx) {
@@ -568,6 +592,7 @@ export default function MonopolyCashTracker() {
           const next = rules.replayBankrupt({ players: ps, levels: lv, mortgages: mg, evenBuildEnforced }, t);
           ps = next.players;
           lv = next.levels;
+          mg = next.mortgages;
           break;
         }
       }
@@ -1121,7 +1146,7 @@ export default function MonopolyCashTracker() {
                     selected={selectedId === p.id}
                     onSelect={() => setSelectedId(p.id)}
                     onRemove={() => removePlayer(p.id)}
-                    onAdjust={(delta, note) => adjustCash(p.id, delta, note)}
+                    onAdjust={(delta, note) => adjustByBanker(p.id, delta, note)}
                     onPayCenter={(amount) => contributeToCenter(p.id, amount)}
                     onClaimCenter={() => claimCenterPot(p.id)}
                     onPassGo={() => adjustCash(p.id, +200, "Pass GO")}
@@ -1872,7 +1897,9 @@ function HistoryRow({ txn, players }: { txn: any; players: { id: string; name: s
       text = `${time} · ${playerName(txn.playerId)} unmortgaged ${txn.propertyName} (−$${txn.amount})`;
       break;
     case "bankrupt":
-      text = `${time} · ${txn.note} is out. ${playerName(txn.toId)} got $${txn.amount} and ${txn.properties?.length ?? 0} properties${txn.interest ? `, and paid the bank $${txn.interest} on the mortgages` : ""}`;
+      text = txn.toId === BANK || txn.toId === CENTER
+        ? `${time} · ${txn.note} is out. $${txn.amount} went to the ${txn.toId === CENTER ? "center pot" : "bank"} and ${txn.properties?.length ?? 0} properties are for sale again`
+        : `${time} · ${txn.note} is out. ${playerName(txn.toId)} got $${txn.amount} and ${txn.properties?.length ?? 0} properties${txn.interest ? `, and paid the bank $${txn.interest} on the mortgages` : ""}`;
       break;
     case "set-start":
       text = `${time} · Set starting cash to $${txn.amount}`;
