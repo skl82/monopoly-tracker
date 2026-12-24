@@ -46,16 +46,22 @@ export type BankRequest = { id: string; playerId: string } & (
   | { kind: "houses"; color: ColorKey; changes: HouseChanges }
 );
 
-export type Table = { game: GameState; requests: RentRequest[]; bank: BankRequest[] };
+export type Table = { game: GameState; requests: RentRequest[]; bank: BankRequest[]; /** Cash in the center pot. */ pot: number };
+
+/** Stands in for a player's id in history when money goes into or out of the center pot. */
+export const CENTER = "CENTER";
 
 export type PhoneAction =
   | { do: "rent"; payerId: string; property: string; dice?: number }
   | { do: "pay" | "refuse" | "cancel" | "bust"; requestId: string }
   | { do: "mortgage" | "unmortgage"; property: string }
+  /** Pays that much into the center pot, or to each of these players. */
+  | { do: "give"; amount: number; to: "center" | string[] }
   | { do: "houses"; color: ColorKey; changes: HouseChanges };
 
 export type Note = { playerId: string; text: string };
-export type TableOutcome = { ok: true; table: Table; txns: Txn[]; notes: Note[] } | { ok: false; reason: string };
+/** `news` is for the banker: money a player moved without needing approval. */
+export type TableOutcome = { ok: true; table: Table; txns: Txn[]; notes: Note[]; news?: string } | { ok: false; reason: string };
 
 const isText = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 100;
 
@@ -78,6 +84,11 @@ export function parseAction(raw: unknown): PhoneAction | null {
     case "mortgage":
     case "unmortgage":
       return isText(a.property) ? { do: a.do, property: a.property } : null;
+    case "give": {
+      if (typeof a.amount !== "number") return null;
+      if (a.to === "center") return { do: "give", amount: a.amount, to: "center" };
+      return Array.isArray(a.to) && a.to.length <= 20 && a.to.every(isText) ? { do: "give", amount: a.amount, to: a.to } : null;
+    }
     case "houses": {
       if (!isText(a.color) || !Object.hasOwn(COLORS, a.color) || typeof a.changes !== "object" || a.changes === null) return null;
       const changes = Object.entries(a.changes);
@@ -119,6 +130,28 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
       return ask({ id: crypto.randomUUID(), playerId, kind: "lift", property: action.property }, action.property);
     case "houses":
       return ask({ id: crypto.randomUUID(), playerId, kind: "houses", color: action.color, changes: action.changes }, `${COLORS[action.color].label} houses`);
+
+    case "give": {
+      const { amount, to } = action;
+      if (to === "center") {
+        const paid = payCenter(table, playerId, amount);
+        return paid.ok ? { ...paid, news: `${me.name} paid ${money(amount)} into the center pot.` } : paid;
+      }
+      const ids = [...new Set(to)];
+      if (ids.length === 0) return no("Pick who to pay.");
+      const total = amount * ids.length;
+      if (Number.isInteger(amount) && amount > 0 && total > me.cash) return no(`That's ${money(total)} and you have ${money(me.cash)}.`);
+      let now = game;
+      const txns: Txn[] = [];
+      for (const id of ids) {
+        const paid = payPlayer(now, playerId, id, amount, "Payment");
+        if (!paid.ok) return paid;
+        now = paid.game;
+        txns.push(...paid.txns);
+      }
+      const names = new Intl.ListFormat("en").format(ids.map((id) => playerById(game, id)!.name));
+      return { ok: true, table: { ...table, game: now }, txns, notes: [], news: `${me.name} paid ${names} ${money(amount)}${ids.length > 1 ? " each" : ""}.` };
+    }
 
     case "rent": {
       const prop = getProperty(action.property);
@@ -176,6 +209,7 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
           table: { ...table, game: paid.game, requests: rest },
           txns: paid.txns,
           notes: [{ playerId: ownerId, text: `${me.name} paid you ${money(amount)} for ${property}.` }],
+          news: `${me.name} paid ${playerById(game, ownerId)?.name} ${money(amount)} rent for ${property}.`,
         };
       }
       const gone = goBankrupt(game, playerId, ownerId, amount);
@@ -188,6 +222,39 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
       };
     }
   }
+}
+
+const potMove = (table: Table, playerId: string, into: number): TableOutcome => ({
+  ok: true,
+  table: {
+    ...table,
+    pot: table.pot + into,
+    game: { ...table.game, players: table.game.players.map((p) => (p.id === playerId ? { ...p, cash: p.cash - into } : p)) },
+  },
+  txns: [
+    {
+      id: crypto.randomUUID(),
+      ts: Date.now(),
+      kind: "transfer",
+      ...(into > 0 ? { fromId: playerId, toId: CENTER, amount: into, note: "Paid to center" } : { fromId: CENTER, toId: playerId, amount: -into, note: "Collected center pot" }),
+    },
+  ],
+  notes: [],
+});
+
+/** Pays into the center pot, in full or not at all. */
+export function payCenter(table: Table, playerId: string, amount: number): TableOutcome {
+  const player = playerById(table.game, playerId);
+  if (!player) return no("That player isn't in this game.");
+  if (!Number.isInteger(amount) || amount <= 0) return no("Enter how much to pay.");
+  if (player.cash < amount) return no(`${player.name} has ${money(player.cash)}, which doesn't cover ${money(amount)}.`);
+  return potMove(table, playerId, amount);
+}
+
+/** Hands the whole center pot to a player. Only the banker does this. */
+export function claimCenter(table: Table, playerId: string): TableOutcome {
+  if (table.pot <= 0 || !playerById(table.game, playerId)) return no("There's nothing in the center pot.");
+  return potMove(table, playerId, -table.pot);
 }
 
 /** Bank requests that still make sense. One goes away by itself if the property changes hands or the mortgage is lifted some other way. */
@@ -248,28 +315,31 @@ export type PhoneView = {
 };
 
 /** One line of a player's own history. `amount` is what it did to their cash, 0 for a swap of properties. */
-export type HistoryLine = { id: string; ts: number; text: string; amount: number };
+export type HistoryLine = { id: string; ts: number; text: string; amount: number; /** Who or what it was, for the chip that follows "+$50". */ brief: string };
 
 const HISTORY_LINES = 100;
 
 /** What the banker's history says about one player, told from their side. Newest first, like the original. */
 export function historyFor(history: Txn[], players: Player[], playerId: string): HistoryLine[] {
   const nameOf = (id?: string) => players.find((p) => p.id === id)?.name ?? "someone who left";
-  const line = (t: Txn): { text: string; amount: number } | null => {
+  const line = (t: Txn): { text: string; amount: number; brief: string } | null => {
     const amount = t.amount ?? 0;
     // The + and - buttons only note the number, which the line already shows.
     const note = t.note && !/^(Custom )?[+-]?\$?\d+$/.test(t.note) ? t.note : null;
-    if (t.kind === "add" && t.playerId === playerId) return { text: note ?? "From the bank", amount };
-    if (t.kind === "subtract" && t.playerId === playerId) return { text: note ?? "To the bank", amount: -amount };
+    if (t.kind === "add" && t.playerId === playerId) return { text: note ?? "From the bank", amount, brief: note === "Pass GO" ? "for passing GO" : "from the bank" };
+    if (t.kind === "subtract" && t.playerId === playerId) return { text: note ?? "To the bank", amount: -amount, brief: "to the bank" };
     if (t.kind === "transfer" && (t.fromId === playerId || t.toId === playerId)) {
       const paid = t.fromId === playerId;
       const other = paid ? t.toId : t.fromId;
-      if (other === "BANK") return { text: note ?? (paid ? "To the bank" : "From the bank"), amount: paid ? -amount : amount };
-      if (amount === 0) return { text: (note ?? "Trade").replace(/^Trade/, `Trade with ${nameOf(other)}`), amount };
-      return { text: `${note ?? "Payment"} ${paid ? "to" : "from"} ${nameOf(other)}`, amount: paid ? -amount : amount };
+      const signed = paid ? -amount : amount;
+      if (other === "BANK") return { text: note ?? (paid ? "To the bank" : "From the bank"), amount: signed, brief: paid ? "to the bank" : "from the bank" };
+      if (other === CENTER) return { text: note ?? "Center pot", amount: signed, brief: paid ? "to the center" : "from the center" };
+      const brief = `${paid ? "to" : "from"} ${nameOf(other)}`;
+      if (amount === 0) return { text: (note ?? "Trade").replace(/^Trade/, `Trade with ${nameOf(other)}`), amount, brief };
+      return { text: `${note ?? "Payment"} ${brief}`, amount: signed, brief };
     }
-    if (t.kind === "bankrupt" && t.playerId === playerId) return { text: `Out of the game. Everything went to ${nameOf(t.toId)}`, amount: -amount };
-    if (t.kind === "bankrupt" && t.toId === playerId) return { text: `${t.note} went out and you got everything`, amount: amount - (t.interest ?? 0) };
+    if (t.kind === "bankrupt" && t.playerId === playerId) return { text: `Out of the game. Everything went to ${nameOf(t.toId)}`, amount: -amount, brief: `to ${nameOf(t.toId)}` };
+    if (t.kind === "bankrupt" && t.toId === playerId) return { text: `${t.note} went out and you got everything`, amount: amount - (t.interest ?? 0), brief: `from ${t.note}` };
     // The rest (buying, building, mortgaging) comes with one of the lines above that has the money.
     return null;
   };
@@ -280,6 +350,22 @@ export function historyFor(history: Txn[], players: Player[], playerId: string):
     if (lines.length === HISTORY_LINES) break;
   }
   return lines;
+}
+
+export type MoneyChip = { id: string; amount: number; brief: string };
+
+/** What changed a player's cash since the history lines they've already seen, one chip per source. */
+export function newMoney(seen: Set<string>, history: HistoryLine[]): MoneyChip[] {
+  const chips: MoneyChip[] = [];
+  // New lines are at the front. After an undo the front is one they've seen, so nothing shows.
+  for (const { id, amount, brief } of history) {
+    if (seen.has(id)) break;
+    if (amount === 0) continue;
+    const same = chips.find((c) => c.brief === brief);
+    if (same) same.amount += amount;
+    else chips.push({ id, amount, brief });
+  }
+  return chips;
 }
 
 export function viewFor(table: Table, playerId: string, history: Txn[] = []): PhoneView | null {

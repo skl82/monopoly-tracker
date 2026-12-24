@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { db, type SavedGame } from "./db";
 import * as rules from "./game/rules.ts";
 import { COLORS, PROPERTIES, getProperty, ownsFullSet, type ColorKey, type Outcome, type Player, type Txn } from "./game/rules.ts";
-import { act, answerBank, viewFor, withoutPlayer, type BankRequest, type PhoneAction, type RentRequest, type Table, type TableOutcome } from "./game/table.ts";
+import { CENTER, act, answerBank, claimCenter, payCenter, viewFor, withoutPlayer, type BankRequest, type PhoneAction, type RentRequest, type Table, type TableOutcome } from "./game/table.ts";
 import DeviceToggle from "./phone/DeviceToggle";
 import PhonesPanel from "./phone/PhonesPanel";
 import Requests from "./phone/Requests";
@@ -215,10 +215,10 @@ export default function MonopolyCashTracker() {
   // ===== Shared rules =====
   // The rules in game/rules.ts take the whole game and return the next one. The ref holds the
   // newest game, so two phone messages that land before a re-render don't work from the same copy.
-  const tableRef = useRef<Table>({ game: { players: [], levels: {}, mortgages: {}, evenBuildEnforced: true }, requests: [], bank: [] });
+  const tableRef = useRef<Table>({ game: { players: [], levels: {}, mortgages: {}, evenBuildEnforced: true }, requests: [], bank: [], pot: 0 });
   useLayoutEffect(() => {
-    tableRef.current = { game: { players, levels, mortgages, evenBuildEnforced }, requests, bank: bankAsks };
-  }, [players, levels, mortgages, evenBuildEnforced, requests, bankAsks]);
+    tableRef.current = { game: { players, levels, mortgages, evenBuildEnforced }, requests, bank: bankAsks, pot: centerPot };
+  }, [players, levels, mortgages, evenBuildEnforced, requests, bankAsks, centerPot]);
 
   const commit = useCallback((table: Table, txns: Txn[]) => {
     tableRef.current = table;
@@ -227,6 +227,7 @@ export default function MonopolyCashTracker() {
     setMortgages(table.game.mortgages);
     setRequests(table.requests);
     setBankAsks(table.bank);
+    setCenterPot(table.pot);
     if (txns.length === 0) return;
     setHistory((h) => [...[...txns].reverse(), ...h]);
     setRedoStack([]);
@@ -239,9 +240,21 @@ export default function MonopolyCashTracker() {
   };
 
   // ===== Phones =====
+  // Money players moved from their phones, shown to the banker for a few seconds
+  const [news, setNews] = useState<{ id: string; text: string }[]>([]);
+  const tellBanker = (text: string) => {
+    const id = crypto.randomUUID();
+    setNews((all) => [...all, { id, text }].slice(-4));
+    setTimeout(() => setNews((all) => all.filter((n) => n.id !== id)), 7_000);
+  };
+
   const phones = usePhones({
     players,
-    onAction: (playerId, action) => runAs(playerId, action),
+    onAction: (playerId, action) => {
+      const outcome = runAs(playerId, action);
+      if (outcome.ok && outcome.news) tellBanker(outcome.news);
+      return outcome;
+    },
     viewOf: (playerId) => viewFor(tableRef.current, playerId, history),
   });
 
@@ -308,16 +321,13 @@ export default function MonopolyCashTracker() {
     pushHistory({ id: crypto.randomUUID(), ts: Date.now(), kind: delta >= 0 ? "add" : "subtract", playerId, amount: Math.abs(delta), note });
   };
 
-  const contributeToCenter = (playerId: string, amount: number, note?: string) => {
-    if (amount <= 0) return;
-    adjustCash(playerId, -amount, note ?? "Paid to center");
-    setCenterPot((pot) => pot + amount);
+  const contributeToCenter = (playerId: string, amount: number) => {
+    const outcome = settle(payCenter(tableRef.current, playerId, amount));
+    if (!outcome.ok) alert(outcome.reason);
   };
 
   const claimCenterPot = (playerId: string) => {
-    if (centerPot <= 0) return;
-    adjustCash(playerId, centerPot, "Collected center pot");
-    setCenterPot(0);
+    settle(claimCenter(tableRef.current, playerId));
   };
 
   const defaultSaveName = () => {
@@ -568,12 +578,19 @@ export default function MonopolyCashTracker() {
     setMortgages(mg);
   };
 
+  /** Undo and redo rebuild the players from history. The pot just takes back, or repeats, the one step. */
+  const movePot = (t: Txn, direction: 1 | -1) => {
+    const into = t.toId === CENTER ? (t.amount ?? 0) : t.fromId === CENTER ? -(t.amount ?? 0) : 0;
+    if (into) setCenterPot((pot) => Math.max(0, pot + direction * into));
+  };
+
   const onUndo = () => {
     if (history.length === 0) return;
     const [head, ...rest] = history;
     setHistory(rest);
     setRedoStack((r) => [head, ...r]);
     rebuildFrom(rest);
+    movePot(head, -1);
   };
 
   const onRedo = () => {
@@ -583,6 +600,7 @@ export default function MonopolyCashTracker() {
     const newHist = [head, ...history];
     setHistory(newHist);
     rebuildFrom(newHist);
+    movePot(head, 1);
   };
 
   // ===== Drag & Drop reorder =====
@@ -686,6 +704,13 @@ export default function MonopolyCashTracker() {
   // ===== Render =====
   return (
     <div className="min-h-screen w-full bg-slate-50 text-slate-900">
+      <div className="pointer-events-none fixed inset-x-0 top-[4.25rem] z-[60] flex flex-col items-center gap-2 px-4" role="status">
+        {news.map((n) => (
+          <button key={n.id} className="drop-in pointer-events-auto rounded-full bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-lg" title="Dismiss" onClick={() => setNews((all) => all.filter((x) => x.id !== n.id))}>
+            {n.text}
+          </button>
+        ))}
+      </div>
       {saveModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4">
           <div className="w-full max-w-lg rounded-xl bg-surface p-4 shadow-xl ring-1 ring-slate-200">
@@ -1038,7 +1063,7 @@ export default function MonopolyCashTracker() {
         {phonesOpen && phones.on && <PhonesPanel players={inGame} phones={phones} onClose={() => setPhonesOpen(false)} />}
 
         <Requests
-          table={{ game: { players, levels, mortgages, evenBuildEnforced }, requests, bank: bankAsks }}
+          table={{ game: { players, levels, mortgages, evenBuildEnforced }, requests, bank: bankAsks, pot: centerPot }}
           onPay={(r) => {
             const outcome = runAs(r.payerId, { do: "pay", requestId: r.id });
             if (!outcome.ok) alert(outcome.reason);
@@ -1097,7 +1122,7 @@ export default function MonopolyCashTracker() {
                     onSelect={() => setSelectedId(p.id)}
                     onRemove={() => removePlayer(p.id)}
                     onAdjust={(delta, note) => adjustCash(p.id, delta, note)}
-                    onPayCenter={(amount, note) => contributeToCenter(p.id, amount, note)}
+                    onPayCenter={(amount) => contributeToCenter(p.id, amount)}
                     onClaimCenter={() => claimCenterPot(p.id)}
                     onPassGo={() => adjustCash(p.id, +200, "Pass GO")}
                     onPurchase={(propName, price) => acquireProperty(p.id, propName, price)}
@@ -1559,7 +1584,7 @@ function PlayerCard({
   onSelect: () => void;
   onRemove: () => void;
   onAdjust: (delta: number, note?: string) => void;
-  onPayCenter: (amount: number, note?: string) => void;
+  onPayCenter: (amount: number) => void;
   onClaimCenter: () => void;
   onPassGo: () => void;
   onPurchase: (propName: string, price: number) => void;
@@ -1585,7 +1610,7 @@ function PlayerCard({
   )) as ColorKey[];
 
   const performAdjust = (delta: number, note?: string) => {
-    if (payCenterToggle && delta < 0) onPayCenter(-delta, note);
+    if (payCenterToggle && delta < 0) onPayCenter(-delta);
     else onAdjust(delta, note);
   };
 
@@ -1815,6 +1840,7 @@ function PlayerCard({
 function HistoryRow({ txn, players }: { txn: any; players: { id: string; name: string }[] }) {
   const playerName = (id?: string) => {
     if (id === "BANK") return "Bank";
+    if (id === CENTER) return "Center pot";
     return players.find((p) => p.id === id)?.name ?? "?";
   };
   const time = new Date(txn.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });

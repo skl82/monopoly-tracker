@@ -20,7 +20,7 @@ import {
   type GameState,
   type HouseChanges,
 } from "../game/rules.ts";
-import { gameFromView, housesPrice, housesText, type PhoneAction, type PhoneView, type RentRequest } from "../game/table.ts";
+import { gameFromView, housesPrice, housesText, type MoneyChip, type PhoneAction, type PhoneView, type RentRequest } from "../game/table.ts";
 import type { PhoneStatus } from "../net/phoneLink.ts";
 
 type Send = (action: PhoneAction) => void;
@@ -39,6 +39,7 @@ export default function PhoneScreen({
   status,
   busy,
   message,
+  chips,
   onDismiss,
   send,
 }: {
@@ -46,6 +47,7 @@ export default function PhoneScreen({
   status: PhoneStatus;
   busy: boolean;
   message: string | null;
+  chips: MoneyChip[];
   onDismiss: () => void;
   send: Send;
 }) {
@@ -54,6 +56,7 @@ export default function PhoneScreen({
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [openName, setOpenName] = useState<string | null>(null);
   const [housesFor, setHousesFor] = useState<ColorKey | null>(null);
+  const [payOpen, setPayOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [rollFor, setRollFor] = useState<string | null>(null);
 
@@ -85,7 +88,14 @@ export default function PhoneScreen({
 
   return (
     <main className="flex min-h-dvh select-none flex-col gap-2.5 bg-black p-2.5 text-white sm:h-dvh sm:flex-row sm:pb-5">
-      <section className="flex min-h-64 shrink-0 flex-col rounded-[2rem] bg-gradient-to-br from-emerald-600 to-emerald-900 p-5 sm:min-h-0 sm:flex-1 sm:basis-0">
+      <section className="relative flex min-h-64 shrink-0 flex-col overflow-hidden rounded-[2rem] bg-gradient-to-br from-emerald-600 to-emerald-900 p-5 sm:min-h-0 sm:flex-1 sm:basis-0">
+        <div className="pointer-events-none absolute inset-x-0 top-3 z-10 flex flex-col items-end gap-1.5 px-3" role="status">
+          {chips.map((c) => (
+            <span key={c.id} className="drop-in max-w-full truncate rounded-full bg-white px-4 py-2 text-base font-bold text-black shadow-lg">
+              <span className={`tabular-nums ${c.amount > 0 ? "text-emerald-700" : "text-red-700"}`}>{c.amount > 0 ? "+" : "-"}{money(Math.abs(c.amount))}</span> {c.brief}
+            </span>
+          ))}
+        </div>
         <div className="flex items-center justify-between gap-3">
           <h1 className="truncate text-4xl font-bold leading-tight">{me.name}</h1>
           <span className={`h-3 w-3 shrink-0 rounded-full ${connected ? "bg-emerald-300" : "bg-amber-400"}`} title={connected ? "Connected" : "Reconnecting"} />
@@ -95,7 +105,10 @@ export default function PhoneScreen({
           <span className="font-bold leading-none tracking-tight tabular-nums" style={{ fontSize: `min(7.5rem, ${Math.round(160 / money(me.cash).length)}cqw)` }} data-testid="cash">{money(me.cash)}</span>
         </button>
         {connected ? (
-          <p className="text-lg font-semibold text-white/75">{me.properties.length} {me.properties.length === 1 ? "property" : "properties"}</p>
+          <div className="flex items-center justify-between gap-2">
+            {!me.out && <button className="-mb-1 -ml-1 h-11 shrink-0 rounded-full bg-white/20 px-4 text-sm font-bold" onClick={() => setPayOpen(true)}>Pay Players/Center</button>}
+            <p className="truncate font-semibold text-white/75">{me.properties.length} {me.properties.length === 1 ? "property" : "properties"}</p>
+          </div>
         ) : (
           <p className="rounded-2xl bg-black/30 px-3 py-2 text-sm text-amber-200">{status.state === "stopped" ? status.reason : (status.reason ?? "Reconnecting") + (status.reason ? " Trying again." : "")}</p>
         )}
@@ -159,6 +172,7 @@ export default function PhoneScreen({
 
       {opened && !me.out && <PropertySheet name={opened} view={view} game={game} locked={locked} send={send} onHouses={(color) => { setOpenName(null); setHousesFor(color); }} onClose={() => setOpenName(null)} />}
       {housesFor && sets.includes(housesFor) && !me.out && <HousesSheet color={housesFor} view={view} game={game} locked={locked} send={send} onClose={() => setHousesFor(null)} />}
+      {payOpen && !me.out && <PaySheet cash={me.cash} others={others} locked={locked} send={send} onClose={() => setPayOpen(false)} />}
       {historyOpen && (
         <Sheet title="Your history" onClose={() => setHistoryOpen(false)}>
           {view.history.length === 0 ? (
@@ -190,6 +204,63 @@ export default function PhoneScreen({
         </Sheet>
       )}
     </main>
+  );
+}
+
+/**
+ * Pays the center pot or other players. It has its own number pad, because a phone's keyboard
+ * would cover the whole window when it's held sideways.
+ */
+function PaySheet({ cash, others, locked, send, onClose }: { cash: number; others: PhoneView["others"]; locked: boolean; send: Send; onClose: () => void }) {
+  const [typed, setTyped] = useState("");
+  const [toPlayers, setToPlayers] = useState(false);
+  const [ids, setIds] = useState<string[]>(others.length === 1 ? [others[0].id] : []);
+  const to = ids.filter((id) => others.some((p) => p.id === id));
+  const amount = Number(typed);
+  const total = toPlayers ? amount * to.length : amount;
+  const label =
+    total > cash ? `You have ${money(cash)}` : toPlayers && to.length === 0 ? "Pick who to pay" : amount === 0 ? "Pay" : toPlayers && to.length > 1 ? `Pay ${money(amount)} each (${money(total)})` : `Pay ${money(total)}`;
+  const press = (key: string) => setTyped((t) => (key === "⌫" ? t.slice(0, -1) : `${t}${key}`.replace(/^0+/, "").slice(0, 5)));
+  const choice = (on: boolean) => `h-11 rounded-xl font-bold disabled:opacity-40 ${on ? "bg-white text-black" : "text-white/70"}`;
+  return (
+    <Sheet title="Pay Players/Center" onClose={onClose}>
+      <div className="grid gap-3 sm:grid-cols-2 sm:grid-rows-[1fr_auto]">
+        <div className="flex min-w-0 flex-col gap-2.5 sm:col-start-2 sm:row-start-1">
+          <p className={`text-center text-5xl font-bold leading-none tabular-nums ${amount === 0 ? "text-white/40" : ""}`} aria-live="polite" aria-label={`Amount ${money(amount)}`}>{money(amount)}</p>
+          <div className="grid grid-cols-2 rounded-2xl bg-black/40 p-1" role="group" aria-label="Pay to">
+            <button className={choice(!toPlayers)} aria-pressed={!toPlayers} onClick={() => setToPlayers(false)}>Center</button>
+            <button className={choice(toPlayers)} aria-pressed={toPlayers} disabled={others.length === 0} onClick={() => setToPlayers(true)}>Players</button>
+          </div>
+          {toPlayers && (
+            <div className="no-scrollbar flex max-h-24 flex-wrap gap-2 overflow-y-auto" role="group" aria-label="Players to pay">
+              {others.map((p) => {
+                const on = to.includes(p.id);
+                return (
+                  <button key={p.id} className={`h-11 max-w-full truncate rounded-full px-4 font-bold ${on ? "bg-[#0a84ff]" : "bg-white/10"}`} aria-pressed={on} onClick={() => setIds(on ? to.filter((id) => id !== p.id) : [...to, p.id])}>
+                    {p.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+        <div className="grid grid-cols-3 gap-1.5 sm:col-start-1 sm:row-span-2 sm:row-start-1" role="group" aria-label="Number pad">
+          {["1", "2", "3", "4", "5", "6", "7", "8", "9", "00", "0", "⌫"].map((key) => (
+            <button key={key} className="h-12 rounded-xl bg-white/10 text-xl font-bold sm:h-11" aria-label={key === "⌫" ? "Delete" : key} onClick={() => press(key)}>{key}</button>
+          ))}
+        </div>
+        <button
+          className="h-14 rounded-2xl bg-emerald-600 px-3 text-lg font-bold disabled:bg-white/10 disabled:text-white/50 sm:col-start-2 sm:row-start-2"
+          disabled={locked || total <= 0 || total > cash}
+          onClick={() => {
+            send({ do: "give", amount, to: toPlayers ? to : "center" });
+            onClose();
+          }}
+        >
+          {label}
+        </button>
+      </div>
+    </Sheet>
   );
 }
 

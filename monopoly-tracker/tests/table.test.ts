@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { planHouses, spreadHouses, type GameState, type Txn } from "../src/game/rules.ts";
-import { act, answerBank, historyFor, openBank, parseAction, viewFor, type PhoneAction, type Table } from "../src/game/table.ts";
+import { act, answerBank, claimCenter, historyFor, newMoney, openBank, payCenter, parseAction, viewFor, type PhoneAction, type Table } from "../src/game/table.ts";
 
 const start = (): Table => ({
   requests: [],
   bank: [],
+  pot: 0,
   game: {
     players: [
       { id: "ana", name: "Ana", cash: 500, properties: ["Boardwalk", "Water Works", "Short Line"] },
@@ -91,7 +92,7 @@ test("a player who can't cover it goes out, and their requests go with them", ()
 
 test("amounts and identities a phone makes up are ignored", () => {
   assert.deepEqual(parseAction({ do: "rent", payerId: "ben", property: "Boardwalk", amount: 9999, ownerId: "cal" }), { do: "rent", payerId: "ben", property: "Boardwalk" });
-  for (const bad of [null, 1, "pay", [], {}, { do: "give" }, { do: "pay" }, { do: "mortgage", property: 3 }, { do: "build", property: "Boardwalk" }, { do: "sell", property: "Boardwalk" }, { do: "houses", color: "constructor", changes: {} }, { do: "houses", color: "brown", changes: { "Baltic Avenue": "2" } }, { do: "houses", color: "brown", count: 2 }, { do: "mortgage", property: "x".repeat(200) }, { do: "rent", payerId: "a", property: "b", dice: "7" }])
+  for (const bad of [null, 1, "pay", [], {}, { do: "give" }, { do: "give", amount: "5", to: "center" }, { do: "give", amount: 5, to: "ben" }, { do: "give", amount: 5, to: [3] }, { do: "give", amount: 5, to: Array(21).fill("ben") }, { do: "pay" }, { do: "mortgage", property: 3 }, { do: "build", property: "Boardwalk" }, { do: "sell", property: "Boardwalk" }, { do: "houses", color: "constructor", changes: {} }, { do: "houses", color: "brown", changes: { "Baltic Avenue": "2" } }, { do: "houses", color: "brown", count: 2 }, { do: "mortgage", property: "x".repeat(200) }, { do: "rent", payerId: "a", property: "b", dice: "7" }])
     assert.equal(parseAction(bad), null);
 });
 
@@ -245,4 +246,52 @@ test("the banker's even-build switch decides whether houses can go anywhere", ()
   assert.ok(uneven.ok);
   assert.match(refused(withEven(uneven.table, true), "ana", put({ "Park Place": -1 })), /sold evenly/);
   run(withEven(uneven.table, true), "ana", put({ Boardwalk: -1 }));
+});
+
+test("a player can pay the center pot or several players at once", () => {
+  const center = run(start(), "ana", { do: "give", amount: 100, to: "center" });
+  assert.deepEqual([center.table.game.players[0].cash, center.table.pot, center.news], [400, 100, "Ana paid $100 into the center pot."]);
+  const both = run(center.table, "ana", { do: "give", amount: 50, to: ["ben", "cal", "ben"] });
+  assert.deepEqual(both.table.game.players.map((p) => p.cash), [300, 110, 950], "each player once");
+  assert.deepEqual([both.txns.length, both.news], [2, "Ana paid Ben and Cal $50 each."]);
+  assert.equal(total(both.table.game) + both.table.pot, total(start().game));
+
+  const won = claimCenter(both.table, "ben");
+  assert.ok(won.ok);
+  assert.deepEqual([won.table.game.players[1].cash, won.table.pot], [210, 0]);
+  assert.equal(claimCenter(won.table, "ben").ok, false);
+});
+
+test("payments that can't work are refused whole", () => {
+  for (const amount of [0, -50, 1.5, NaN, Infinity, 501]) {
+    refused(start(), "ana", { do: "give", amount, to: "center" });
+    refused(start(), "ana", { do: "give", amount, to: ["cal"] });
+  }
+  assert.match(refused(start(), "ana", { do: "give", amount: 300, to: ["ben", "cal"] }), /\$600 and you have \$500/);
+  for (const to of [[], ["ana"], ["nobody"], ["BANK"], ["cal", "nobody"]]) refused(start(), "ana", { do: "give", amount: 5, to });
+  const t = start();
+  t.game.players[2].out = true;
+  assert.match(refused(t, "ana", { do: "give", amount: 5, to: ["cal"] }), /out of the game/);
+  assert.equal(payCenter(start(), "ben", 61).ok, false);
+});
+
+test("money chips show only what's new, one per source", () => {
+  const { players } = start().game;
+  const t = (id: string, more: Partial<Txn> & Pick<Txn, "kind">): Txn => ({ id, ts: 1, ...more });
+  const old = [t("1", { kind: "add", playerId: "ben", amount: 5 })];
+  const seen = new Set(historyFor(old, players, "ben").map((l) => l.id));
+  const chips = (txns: Txn[]) => newMoney(seen, historyFor([...txns, ...old], players, "ben")).map((c) => `${c.amount} ${c.brief}`);
+  assert.deepEqual(chips([]), []);
+  assert.deepEqual(
+    chips([
+      t("7", { kind: "transfer", fromId: "ben", toId: "CENTER", amount: 20 }),
+      t("6", { kind: "transfer", fromId: "ben", toId: "BANK", amount: 50 }),
+      t("5", { kind: "build", playerId: "ben" }),
+      t("4", { kind: "transfer", fromId: "ben", toId: "BANK", amount: 50 }),
+      t("3", { kind: "add", playerId: "ben", amount: 200, note: "Pass GO" }),
+      t("2", { kind: "transfer", fromId: "ana", toId: "ben", amount: 70, note: "Rent for Boardwalk" }),
+    ]),
+    ["-20 to the center", "-100 to the bank", "200 for passing GO", "70 from Ana"]
+  );
+  assert.deepEqual(newMoney(new Set(["1", "2"]), historyFor(old, players, "ben")), [], "undo shows nothing");
 });

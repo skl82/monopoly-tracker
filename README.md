@@ -15,7 +15,7 @@ A convenient dashboard for Monopoly nights. Instead of shuffling paper money, ev
 - **Center pot:** a "Pay to center" toggle sends taxes and fees into a Free Parking pot. Drag the pot chip onto a player to pay it out.
 - **Dice, history, undo/redo:** an animated two-dice roller, plus a typed transaction log that undo and redo replay.
 - **Saves:** the current game autosaves on every change. Named saves keep the five most recent games.
-- **Phones:** players on the same Wi-Fi scan a code to see their own cash and properties, ask each other for rent, pay it and mortgage. Houses and lifting a mortgage are requests the banker approves. The banker's browser runs the game and applies every change. See [Phones](#phones).
+- **Phones:** players on the same Wi-Fi scan a code to see their own cash and properties, ask each other for rent, pay it, pay other players or the center pot, and mortgage. Houses and lifting a mortgage are requests the banker approves. The banker's browser runs the game and applies every change. See [Phones](#phones).
 - **Going out:** rent is paid in full or not at all. A player who is short sells houses and mortgages first. If that still can't cover it they're out, and the player they owe gets everything, as in the official rules.
 - **Dark mode:** follows your system the first time, with a switch under Game Rules.
 - **Mobile layout:** below 768px the toolbar folds into a "Game controls" menu so it works on a phone at the table.
@@ -39,7 +39,8 @@ The top bar has a switch: the laptop icon is **Laptop only** (how every session 
 - **Same Wi-Fi:** no STUN or TURN servers are used, and both ends throw away any address that isn't local, so there's no route in from outside. A VPN that joins two networks can still count as local. Some guest and campus networks stop devices from reaching each other, and then phones can't join.
 - **Who can do what:** each code belongs to one player. Phones only send requests. The banker's browser checks who sent it and works out the amount itself.
 - **What's kept:** nothing. Codes live in the banker's tab and are gone when it closes, refreshes, starts a new game or goes back to Laptop only. A phone that reloads scans again. The banker's autosave and named saves work as before and hold no codes.
-- **History:** tapping the balance shows a player their own transactions. The banker's History has everyone's.
+- **Paying:** "Pay Players/Center" pays the center pot, or the same amount to each player picked. The banker gets a notification and hands out the pot.
+- **Money and history:** a chip drops down whenever a player's money changes. Tapping the balance shows a player their own transactions. The banker's History has everyone's.
 - **Houses and lifting a mortgage** are requests. They show up on the banker's screen to approve or decline. A full color set is one card on the phone: tap its header to ask for houses, or a property to see its rents. The even-build switch under Game Rules applies to phones too: with it off, players pick which property each house goes on.
 - **Trades** go through the banker.
 
