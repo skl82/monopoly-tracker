@@ -72,10 +72,10 @@ export default function PhonePlayer({ code }: { code: JoinCode | null }) {
 
   if (!view)
     return (
-      <main className="flex h-dvh flex-col items-center justify-center gap-2 bg-slate-50 px-6 text-center text-slate-900">
-        <h1 className="text-xl font-bold">Monopoly Tracker</h1>
+      <main className="flex h-dvh flex-col items-center justify-center gap-2 bg-black px-6 text-center text-white">
+        <h1 className="text-3xl font-bold">Monopoly Tracker</h1>
         <p className="font-semibold">{status.state === "stopped" ? "Not in the game" : "Joining the game"}</p>
-        <p className="max-w-sm text-sm text-slate-500">{status.reason ?? "Stay on the same Wi-Fi as the banker."}</p>
+        <p className="max-w-sm text-white/60">{status.reason ?? "Stay on the same Wi-Fi as the banker."}</p>
       </main>
     );
   return <PhoneScreen view={view} status={status} busy={busy} message={message} onDismiss={() => setMessage(null)} send={send} />;

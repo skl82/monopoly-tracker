@@ -14,6 +14,9 @@ const isPhone = code !== null || window.location.hash === PHONE_HASH
 // phone's history, so a reload asks for a new scan.
 if (code) window.history.replaceState(null, '', PHONE_HASH)
 
+// Black to the edges, including behind the browser's own bars.
+if (isPhone) document.documentElement.classList.add('phone')
+
 // Scanning a newer code in the same tab only changes the part after the #, which doesn't load the page again.
 window.addEventListener('hashchange', () => readJoinHash(window.location.hash) && window.location.reload())
 

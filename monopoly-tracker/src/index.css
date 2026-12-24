@@ -6,6 +6,13 @@ body {
   background-color: #f8fafc; /* Tailwind slate-50 */
 }
 
+html.phone,
+html.phone body {
+  background-color: #000;
+  color-scheme: dark;
+  font-family: ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+}
+
 .no-scrollbar {
   scrollbar-width: none;
 }
