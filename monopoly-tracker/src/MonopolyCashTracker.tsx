@@ -408,7 +408,8 @@ export default function MonopolyCashTracker() {
   };
 
   const acquireProperty = (playerId: string, propertyName: string, price: number) => {
-    if (getPlayer(playerId)?.out) return;
+    const buyer = getPlayer(playerId);
+    if (!buyer || buyer.out) return;
     const owner = getOwnerOf(propertyName);
     if (owner) {
       if (owner.id === playerId) {
@@ -416,6 +417,10 @@ export default function MonopolyCashTracker() {
       } else {
         alert(`${propertyName} is already owned by ${owner.name}.`);
       }
+      return;
+    }
+    if (buyer.cash < price) {
+      alert(`${buyer.name} can't buy ${propertyName}. It costs ${fmt(price)} and they have ${fmt(buyer.cash)}.`);
       return;
     }
     transfer(playerId, "BANK", price, `Purchased ${propertyName}`);
