@@ -277,6 +277,10 @@ function Waiting({ locked, onCancel, children }: { locked: boolean; onCancel: ()
 /** These band colors are too light for white text. */
 const LIGHT: ColorKey[] = ["light-blue", "orange", "yellow"];
 
+/** While picking what someone landed on, the tiles to pick from light up and their rent stands out. */
+const tileFill = (mortgaged: boolean, asking: boolean) => (mortgaged ? "bg-red-900" : asking ? "bg-[#545458]" : "bg-[#2c2c2e]");
+const rentText = (mortgaged: boolean, asking: boolean) => (mortgaged ? "font-semibold text-red-200" : asking ? "font-bold text-white" : "text-white/60");
+
 /** A full color set. The header is one big button for houses, and each property under it opens on its own. */
 function SetCard({ color, game, asking, locked, onHouses, onTap }: { color: ColorKey; game: GameState; asking: boolean; locked: boolean; onHouses: () => void; onTap: (name: string) => void }) {
   const names = setNames(color);
@@ -297,14 +301,14 @@ function SetCard({ color, game, asking, locked, onHouses, onTap }: { color: Colo
           return (
             <button
               key={name}
-              className={`flex h-20 flex-col justify-between px-2 py-1.5 text-left disabled:opacity-40 ${mortgaged ? "bg-red-900" : asking ? "shadow-[inset_0_0_0_2px_#0a84ff]" : ""}`}
+              className={`flex h-20 flex-col justify-between px-2 py-1.5 text-left transition-colors disabled:opacity-40 ${tileFill(mortgaged, asking)}`}
               disabled={locked || (asking && mortgaged)}
               onClick={() => onTap(name)}
             >
               <span className="line-clamp-2 text-xs font-semibold leading-tight tracking-tight">{name}</span>
               <span className="flex w-full flex-col gap-1">
                 <Pips level={levelOf(game, name)} />
-                <span className={`truncate text-xs ${mortgaged ? "font-semibold text-red-200" : "text-white/60"}`}>{mortgaged ? "Mortgaged" : money(rentFor(game, name))}</span>
+                <span className={`truncate text-xs ${rentText(mortgaged, asking)}`}>{mortgaged ? "Mortgaged" : money(rentFor(game, name))}</span>
               </span>
             </button>
           );
@@ -322,7 +326,7 @@ function PropertyTile({ name, game, asking, locked, onTap }: { name: string; gam
   const rent = prop.kind === "utility" ? `${rentFor(game, name, 1)}× dice` : money(rentFor(game, name));
   return (
     <button
-      className={`flex h-24 flex-col overflow-hidden rounded-2xl border-2 text-left disabled:opacity-40 ${mortgaged ? "bg-red-900" : "bg-[#2c2c2e]"} ${asking && !mortgaged ? "border-[#0a84ff]" : "border-transparent"}`}
+      className={`flex h-24 flex-col overflow-hidden rounded-2xl text-left transition-colors disabled:opacity-40 ${tileFill(mortgaged, asking)}`}
       disabled={locked || (asking && mortgaged)}
       onClick={onTap}
     >
@@ -331,7 +335,7 @@ function PropertyTile({ name, game, asking, locked, onTap }: { name: string; gam
       </span>
       <span className="flex w-full flex-1 flex-col justify-between px-2 py-1.5">
         <span className="line-clamp-2 text-xs font-semibold leading-tight tracking-tight">{name}</span>
-        <span className={`truncate text-xs ${mortgaged ? "font-semibold text-red-200" : "text-white/60"}`}>{mortgaged ? "Mortgaged" : rent}</span>
+        <span className={`truncate text-xs ${rentText(mortgaged, asking)}`}>{mortgaged ? "Mortgaged" : rent}</span>
       </span>
     </button>
   );
