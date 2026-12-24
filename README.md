@@ -32,7 +32,7 @@ There's no backend: all game state stays in the banker's browser, so nobody need
 
 ## Phones
 
-The top bar has a switch: **Laptop only** (how every session starts) or **Phones**. Pick Phones and show each player their code. Click Phones again to bring the codes back. The banker's tab has to stay open.
+The top bar has a switch: the laptop icon is **Laptop only** (how every session starts) and the group of phones is **Phones**. Pick Phones and show each player their code. Click it again to bring the codes back. The banker's tab has to stay open.
 
 - **How they connect:** WebRTC, straight between the phone and the banker's browser. A PeerServer introduces them (the free public one at `0.peerjs.com` by default, or your own through `VITE_SIGNAL_URL`). It sees each device's public IP address, like any site you visit, and encrypted messages it can't read.
 - **Same Wi-Fi:** no STUN or TURN servers are used, and both ends throw away any address that isn't local, so there's no route in from outside. A VPN that joins two networks can still count as local. Some guest and campus networks stop devices from reaching each other, and then phones can't join.
