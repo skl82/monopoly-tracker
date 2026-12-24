@@ -967,10 +967,7 @@ export default function MonopolyCashTracker() {
               </button>
               <button className="w-full rounded-md bg-blue-600 py-2 text-white ring-1 ring-blue-600 hover:bg-blue-700" onClick={() => { openSaveModal(); setHudMenuOpen(false); }}>Save Game</button>
               <div className="rounded-lg bg-surface ring-1 ring-slate-200">
-                <div className="flex items-center justify-between px-3 py-2">
-                  <span className="text-xs font-semibold uppercase text-slate-500">Saved Games</span>
-                  <ThemeToggle theme={theme} onChange={setTheme} className="rounded-md px-3 py-2" />
-                </div>
+                <div className="px-3 py-2 text-xs font-semibold uppercase text-slate-500">Saved Games</div>
                 {savedGames.length === 0 ? (
                   <div className="px-3 pb-3 text-xs text-slate-500">No saved games.</div>
                 ) : (
@@ -1013,6 +1010,10 @@ export default function MonopolyCashTracker() {
               </label>
               <p className="mt-1 text-xs text-slate-500">Keeps house builds balanced across color sets.</p>
             </div>
+            <label className="mt-4 flex items-center justify-between border-t border-slate-200 pt-4 text-sm font-medium">
+              <span>Dark mode</span>
+              <input type="checkbox" className="h-4 w-4 accent-emerald-600" checked={theme === "dark"} onChange={(e) => setTheme(e.target.checked ? "dark" : "light")} />
+            </label>
           </div>
         </div>
       </div>
