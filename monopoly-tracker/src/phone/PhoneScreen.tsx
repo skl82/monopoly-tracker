@@ -134,12 +134,12 @@ export default function PhoneScreen({
               </Waiting>
             ))}
 
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-2.5" role="group" aria-label="Players">
+            <div className="no-scrollbar no-overscroll flex gap-2.5 overflow-x-auto rounded-2xl" role="group" aria-label="Players">
               {others.map((p) => (
                 <button
                   key={p.id}
                   aria-pressed={p.id === picked?.id}
-                  className={`h-14 truncate rounded-2xl px-2 text-lg font-bold ${p.id === picked?.id ? "bg-[#0a84ff]" : "bg-white/10"}`}
+                  className={`h-14 min-w-24 max-w-40 shrink-0 truncate rounded-2xl px-4 text-lg font-bold ${p.id === picked?.id ? "bg-[#0a84ff]" : "bg-white/10"}`}
                   onClick={() => setPickedId(p.id === picked?.id ? null : p.id)}
                 >
                   {p.name}
@@ -218,8 +218,18 @@ function PaySheet({ cash, others, locked, send, onClose }: { cash: number; other
   const to = ids.filter((id) => others.some((p) => p.id === id));
   const amount = Number(typed);
   const total = toPlayers ? amount * to.length : amount;
+  // Says who, since a picked player can be scrolled out of sight.
+  const payees = to.length === 1 ? others.find((p) => p.id === to[0])?.name : `${to.length} players`;
   const label =
-    total > cash ? `You have ${money(cash)}` : toPlayers && to.length === 0 ? "Pick who to pay" : amount === 0 ? "Pay" : toPlayers && to.length > 1 ? `Pay ${money(amount)} each (${money(total)})` : `Pay ${money(total)}`;
+    total > cash
+      ? `You have ${money(cash)}`
+      : toPlayers && to.length === 0
+        ? "Pick who to pay"
+        : amount === 0
+          ? "Pay"
+          : toPlayers
+            ? `Pay ${payees} ${money(amount)}${to.length > 1 ? " each" : ""}`
+            : `Pay ${money(total)}`;
   const press = (key: string) => setTyped((t) => (key === "⌫" ? t.slice(0, -1) : `${t}${key}`.replace(/^0+/, "").slice(0, 5)));
   const choice = (on: boolean) => `h-11 rounded-xl font-bold disabled:opacity-40 ${on ? "bg-white text-black" : "text-white/70"}`;
   return (
@@ -232,11 +242,11 @@ function PaySheet({ cash, others, locked, send, onClose }: { cash: number; other
             <button className={choice(toPlayers)} aria-pressed={toPlayers} disabled={others.length === 0} onClick={() => setToPlayers(true)}>Players</button>
           </div>
           {toPlayers && (
-            <div className="no-scrollbar flex max-h-24 flex-wrap gap-2 overflow-y-auto" role="group" aria-label="Players to pay">
+            <div className="no-scrollbar no-overscroll flex gap-2 overflow-x-auto rounded-full" role="group" aria-label="Players to pay">
               {others.map((p) => {
                 const on = to.includes(p.id);
                 return (
-                  <button key={p.id} className={`h-11 max-w-full truncate rounded-full px-4 font-bold ${on ? "bg-[#0a84ff]" : "bg-white/10"}`} aria-pressed={on} onClick={() => setIds(on ? to.filter((id) => id !== p.id) : [...to, p.id])}>
+                  <button key={p.id} className={`h-11 max-w-40 shrink-0 truncate rounded-full px-4 font-bold ${on ? "bg-[#0a84ff]" : "bg-white/10"}`} aria-pressed={on} onClick={() => setIds((all) => (all.includes(p.id) ? all.filter((id) => id !== p.id) : [...all, p.id]))}>
                     {p.name}
                   </button>
                 );
@@ -250,7 +260,7 @@ function PaySheet({ cash, others, locked, send, onClose }: { cash: number; other
           ))}
         </div>
         <button
-          className="h-14 rounded-2xl bg-emerald-600 px-3 text-lg font-bold disabled:bg-white/10 disabled:text-white/50 sm:col-start-2 sm:row-start-2"
+          className="h-14 min-w-0 rounded-2xl bg-emerald-600 px-3 text-lg font-bold leading-tight disabled:bg-white/10 disabled:text-white/50 sm:col-start-2 sm:row-start-2"
           disabled={locked || total <= 0 || total > cash}
           onClick={() => {
             send({ do: "give", amount, to: toPlayers ? to : "center" });
