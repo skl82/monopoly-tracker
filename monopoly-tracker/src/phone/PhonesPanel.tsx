@@ -23,7 +23,7 @@ export default function PhonesPanel({ players, phones, onClose }: { players: Pla
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4" onClick={onClose}>
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-white p-4 shadow-xl ring-1 ring-slate-200" onClick={(e) => e.stopPropagation()}>
+      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-xl bg-surface p-4 shadow-xl ring-1 ring-slate-200" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between border-b border-slate-200 pb-2">
           <h2 className="text-lg font-semibold">Phones</h2>
           <button className="rounded-md px-2 py-1 text-slate-500 hover:text-slate-800" onClick={onClose} aria-label="Close phones">✕</button>

@@ -2,8 +2,58 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Every gray, white and tint the laptop view uses. tailwind.config.js points its classes here. */
+:root {
+  --surface: 255 255 255;
+  --slate-50: 248 250 252;
+  --slate-100: 241 245 249;
+  --slate-200: 226 232 240;
+  --slate-300: 203 213 225;
+  --slate-400: 148 163 184;
+  --slate-500: 100 116 139;
+  --slate-700: 51 65 85;
+  --slate-800: 30 41 59;
+  --slate-900: 15 23 42;
+  --rose-50: 255 241 242;
+  --rose-200: 254 205 211;
+  --rose-ink: 225 29 72;
+  --amber-50: 255 251 235;
+  --amber-100: 254 243 199;
+  --amber-200: 253 230 138;
+  --amber-300: 252 211 77;
+  --blue-50: 239 246 255;
+  --emerald-50: 236 253 245;
+  --emerald-ink: 5 150 105;
+  --emerald-ink-strong: 4 120 87;
+}
+
+html.dark {
+  color-scheme: dark;
+  --surface: 28 28 30;
+  --slate-50: 0 0 0;
+  --slate-100: 44 44 46;
+  --slate-200: 58 58 60;
+  --slate-300: 84 84 88;
+  --slate-400: 142 142 147;
+  --slate-500: 160 160 166;
+  --slate-700: 209 209 214;
+  --slate-800: 229 229 234;
+  --slate-900: 245 245 247;
+  --rose-50: 76 5 25;
+  --rose-200: 159 18 57;
+  --rose-ink: 251 113 133;
+  --amber-50: 56 38 8;
+  --amber-100: 92 62 10;
+  --amber-200: 120 80 14;
+  --amber-300: 146 98 18;
+  --blue-50: 16 42 82;
+  --emerald-50: 6 58 42;
+  --emerald-ink: 52 211 153;
+  --emerald-ink-strong: 110 231 183;
+}
+
 body {
-  background-color: #f8fafc; /* Tailwind slate-50 */
+  background-color: rgb(var(--slate-50));
 }
 
 html.phone,

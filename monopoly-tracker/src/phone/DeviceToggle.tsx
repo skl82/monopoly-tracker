@@ -3,7 +3,7 @@ import type { Phones } from "./usePhones";
 /** Laptop only, or open to phones. Laptop only contacts nothing and drops any phones and their codes. */
 export default function DeviceToggle({ phones, onOpenCodes }: { phones: Phones; onOpenCodes: () => void }) {
   const count = phones.joined.length;
-  const style = (chosen: boolean) => `inline-flex items-center gap-1 rounded px-2 py-1 font-semibold ${chosen ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`;
+  const style = (chosen: boolean) => `inline-flex items-center gap-1 rounded px-2 py-1 font-semibold ${chosen ? "bg-surface text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`;
 
   const laptopOnly = () => {
     if (!phones.on) return;

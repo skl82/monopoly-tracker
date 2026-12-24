@@ -43,7 +43,7 @@ export default function RentRequests({
                     Take {payer.name} out
                   </button>
                 )}
-                <button className="rounded-md bg-white px-3 py-1 text-xs ring-1 ring-slate-200 hover:bg-slate-50" onClick={() => onDismiss(r)}>
+                <button className="rounded-md bg-surface px-3 py-1 text-xs ring-1 ring-slate-200 hover:bg-slate-50" onClick={() => onDismiss(r)}>
                   Dismiss
                 </button>
               </span>

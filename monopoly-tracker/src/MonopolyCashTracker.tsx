@@ -16,6 +16,16 @@ import type { JSX } from "react";
 // - Header cleanup: removed Pass GO toggle; compact top-right HUD now also includes Starting Cash, New Game, and icon Undo/Redo.
 // - Add Player collapsed into a square + button that expands inline.
 
+/** The board's darkest colors are lifted in dark mode, or railroads would be black on black. */
+const COLORS_ON_DARK: typeof COLORS = {
+  ...COLORS,
+  brown: { ...COLORS.brown, hex: "#C08058" },
+  magenta: { ...COLORS.magenta, hex: "#EC6BA2" },
+  "dark-blue": { ...COLORS["dark-blue"], hex: "#6E9BF0" },
+  railroad: { ...COLORS.railroad, hex: "#E5E5EA" },
+  utility: { ...COLORS.utility, hex: "#A8A8AE" },
+};
+
 export default function MonopolyCashTracker() {
   // ===== State =====
   const [players, setPlayers] = useState<Player[]>([]);
@@ -179,6 +189,7 @@ export default function MonopolyCashTracker() {
   }, []);
 
   // ===== Derived =====
+  const colors = theme === "dark" ? COLORS_ON_DARK : COLORS;
   const inGame = players.filter((p) => !p.out);
   const totalCash = useMemo(() => players.reduce((s, p) => s + p.cash, 0), [players]);
   const topBankroll = useMemo(() => {
@@ -382,7 +393,6 @@ export default function MonopolyCashTracker() {
       setEvenBuildEnforced(data.evenBuildEnforced ?? true);
       setCenterPot(data.centerPot ?? 0);
       setRequests([]);
-      setTheme(data.theme === "dark" ? "dark" : "light");
     } catch (e) {
       console.error("Load failed", e);
       alert("Could not load saved game.");
@@ -670,7 +680,7 @@ export default function MonopolyCashTracker() {
     <div className="min-h-screen w-full bg-slate-50 text-slate-900">
       {saveModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4">
-          <div className="w-full max-w-lg rounded-xl bg-white p-4 shadow-xl ring-1 ring-slate-200">
+          <div className="w-full max-w-lg rounded-xl bg-surface p-4 shadow-xl ring-1 ring-slate-200">
             <div className="flex items-center justify-between border-b border-slate-200 pb-2">
               <h2 className="text-lg font-semibold">Save Game</h2>
               <button className="rounded-md px-2 py-1 text-slate-500 hover:text-slate-800" onClick={() => setSaveModalOpen(false)}>✕</button>
@@ -731,14 +741,14 @@ export default function MonopolyCashTracker() {
         </div>
       )}
       {/* Compact HUD top-right: status + controls in one line */}
-      <div className="fixed right-3 top-3 z-40 hidden items-center gap-3 rounded-lg bg-white/90 px-3 py-2 text-xs shadow-sm ring-1 ring-slate-200 lg:flex">
+      <div className="fixed right-3 top-3 z-40 hidden items-center gap-3 rounded-lg bg-surface/90 px-3 py-2 text-xs shadow-sm ring-1 ring-slate-200 lg:flex">
         <div className="flex items-center gap-1"><span className="text-slate-500">Players</span><span className="font-semibold">{players.length}</span></div>
         <div className="flex items-center gap-1"><span className="text-slate-500">Cash</span><span className="font-semibold">{fmt(totalCash)}</span></div>
         {/* Makes way on narrower laptops, so the rail doesn't cover the page title */}
         <div className="hidden items-center gap-1 min-[1400px]:flex"><span className="text-slate-500">Top</span><span className="font-semibold">{topBankroll ? `${topBankroll.name} · ${fmt(topBankroll.cash)}` : "—"}</span></div>
         <div className="ml-2 flex items-center gap-1">
           <span className="text-slate-500">Start</span>
-          <input type="number" className="w-16 rounded border border-slate-300 bg-white px-1 py-0.5 text-right" value={startingCash} min={0}
+          <input type="number" className="w-16 rounded border border-slate-300 bg-surface px-1 py-0.5 text-right" value={startingCash} min={0}
             onChange={(e) => setStartingCash(parseInt(e.target.value || "0", 10))}
             onBlur={() => pushHistory({ id: crypto.randomUUID(), ts: Date.now(), kind: "set-start", amount: startingCash })} />
         </div>
@@ -748,10 +758,10 @@ export default function MonopolyCashTracker() {
         <button className="rounded bg-blue-600 px-2 py-1 font-semibold text-white ring-1 ring-blue-600 hover:bg-blue-700" onClick={openSaveModal} title="Save current game">
           Save
         </button>
-        <button className="rounded bg-white px-2 py-1 ring-1 ring-slate-200 disabled:opacity-40" onClick={onUndo} disabled={history.length === 0} title="Undo">
+        <button className="rounded bg-surface px-2 py-1 ring-1 ring-slate-200 disabled:opacity-40" onClick={onUndo} disabled={history.length === 0} title="Undo">
           ↶
         </button>
-        <button className="rounded bg-white px-2 py-1 ring-1 ring-slate-200 disabled:opacity-40" onClick={onRedo} disabled={redoStack.length === 0} title="Redo">
+        <button className="rounded bg-surface px-2 py-1 ring-1 ring-slate-200 disabled:opacity-40" onClick={onRedo} disabled={redoStack.length === 0} title="Redo">
           ↷
         </button>
         <DeviceToggle phones={phones} onOpenCodes={() => setPhonesOpen(true)} />
@@ -759,13 +769,13 @@ export default function MonopolyCashTracker() {
           <button
             className=" flex items-center gap-1 rounded bg-slate-900 px-2 py-1 font-semibold text-white hover:bg-slate-800"
             onClick={() => setRulesOpen((v) => !v)}
-            title="Adjust in-game rules"
+            title="Game rules and dark mode"
           >
             Game Rules
             <span className="text-[10px]">{rulesOpen ? "▴" : "▾"}</span>
           </button>
           {rulesOpen && (
-            <div className="absolute right-0 top-full mt-2 w-64 rounded-lg bg-white p-3 text-[11px] shadow-lg ring-1 ring-slate-200">
+            <div className="absolute right-0 top-full mt-2 w-64 rounded-lg bg-surface p-3 text-[11px] shadow-lg ring-1 ring-slate-200">
               <label className="flex items-center justify-between text-[12px] font-semibold text-slate-700">
                 <span>Even-building enforcement</span>
                 <input
@@ -776,6 +786,10 @@ export default function MonopolyCashTracker() {
                 />
               </label>
               <p className="mt-2 text-[11px] text-slate-500">Keeps house builds balanced across each color set (Monopoly rules). Enabled by default.</p>
+              <label className="mt-3 flex items-center justify-between border-t border-slate-200 pt-3 text-[12px] font-semibold text-slate-700">
+                <span>Dark mode</span>
+                <input type="checkbox" className="h-4 w-4 accent-emerald-600" checked={theme === "dark"} onChange={(e) => setTheme(e.target.checked ? "dark" : "light")} />
+              </label>
             </div>
           )}
         </div>
@@ -788,7 +802,7 @@ export default function MonopolyCashTracker() {
         </button>
         <div className="relative">
           <button
-            className="rounded bg-yellow-400 px-2 py-1 font-semibold text-slate-900 ring-1 ring-yellow-300 hover:bg-yellow-300"
+            className="rounded bg-yellow-400 px-2 py-1 font-semibold text-black ring-1 ring-yellow-300 hover:bg-yellow-300"
             onClick={() => setSavesOpen((v) => !v)}
             title="Saved games"
           >
@@ -796,7 +810,7 @@ export default function MonopolyCashTracker() {
             <span className="ml-1 text-[10px]">{savesOpen ? "▴" : "▾"}</span>
           </button>
           {savesOpen && (
-            <div className="absolute right-0 top-full mt-2 w-52 rounded-lg bg-white p-2 text-sm shadow-lg ring-1 ring-slate-200">
+            <div className="absolute right-0 top-full mt-2 w-52 rounded-lg bg-surface p-2 text-sm shadow-lg ring-1 ring-slate-200">
               {savedGames.length === 0 ? (
                 <div className="px-2 py-1 text-xs text-slate-500">No saved games.</div>
               ) : (
@@ -822,7 +836,7 @@ export default function MonopolyCashTracker() {
       {/* Mobile toggle button */}
       <div className="fixed right-3 top-3 z-40 lg:hidden">
         <button
-          className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-slate-700 shadow-md ring-1 ring-slate-200"
+          className="flex h-10 w-10 items-center justify-center rounded-lg bg-surface text-slate-700 shadow-md ring-1 ring-slate-200"
           onClick={() => setHudMenuOpen((v) => !v)}
           aria-label="Open game controls"
         >
@@ -841,7 +855,7 @@ export default function MonopolyCashTracker() {
           onClick={() => setHudMenuOpen(false)}
         />
         <div
-          className={`absolute right-0 top-0 h-full w-72 transform bg-white text-slate-900 shadow-xl transition-transform duration-300 ${
+          className={`absolute right-0 top-0 h-full w-72 transform bg-surface text-slate-900 shadow-xl transition-transform duration-300 ${
             hudMenuOpen ? "translate-x-0" : "translate-x-full"
           }`}
         >
@@ -862,7 +876,7 @@ export default function MonopolyCashTracker() {
               <label className="text-xs font-semibold uppercase text-slate-500">Starting cash</label>
               <input
                 type="number"
-                className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-right"
+                className="w-full rounded-md border border-slate-300 bg-surface px-2 py-1 text-right"
                 value={startingCash}
                 min={0}
                 onChange={(e) => setStartingCash(parseInt(e.target.value || "0", 10))}
@@ -896,7 +910,7 @@ export default function MonopolyCashTracker() {
                 New Game
               </button>
               <button className="w-full rounded-md bg-blue-600 py-2 text-white ring-1 ring-blue-600 hover:bg-blue-700" onClick={() => { openSaveModal(); setHudMenuOpen(false); }}>Save Game</button>
-              <div className="rounded-lg bg-white ring-1 ring-slate-200">
+              <div className="rounded-lg bg-surface ring-1 ring-slate-200">
                 <div className="px-3 py-2 text-xs font-semibold uppercase text-slate-500">Saved Games</div>
                 {savedGames.length === 0 ? (
                   <div className="px-3 pb-3 text-xs text-slate-500">No saved games.</div>
@@ -940,6 +954,10 @@ export default function MonopolyCashTracker() {
               </label>
               <p className="mt-1 text-xs text-slate-500">Keeps house builds balanced across color sets.</p>
             </div>
+            <label className="mt-4 flex items-center justify-between border-t border-slate-200 pt-4 text-sm font-medium">
+              <span>Dark mode</span>
+              <input type="checkbox" className="h-4 w-4 accent-emerald-600" checked={theme === "dark"} onChange={(e) => setTheme(e.target.checked ? "dark" : "light")} />
+            </label>
           </div>
         </div>
       </div>
@@ -951,7 +969,7 @@ export default function MonopolyCashTracker() {
           onClick={() => setHistoryOpen(false)}
         />
         <div
-          className={`absolute right-0 top-0 h-full w-96 max-w-[90vw] transform bg-white text-slate-900 shadow-2xl transition-transform duration-300 ${
+          className={`absolute right-0 top-0 h-full w-96 max-w-[90vw] transform bg-surface text-slate-900 shadow-2xl transition-transform duration-300 ${
             historyOpen ? "translate-x-0" : "translate-x-full"
           }`}
         >
@@ -992,7 +1010,7 @@ export default function MonopolyCashTracker() {
                     autoFocus
                     type="text"
                     placeholder="New player name"
-                    className="w-48 rounded-md border border-slate-300 bg-white px-3 py-1"
+                    className="w-48 rounded-md border border-slate-300 bg-surface px-3 py-1"
                     onKeyDown={(e) => {
                       const val = (e.target as HTMLInputElement).value;
                       if (e.key === "Enter") {
@@ -1003,7 +1021,7 @@ export default function MonopolyCashTracker() {
                       }
                     }}
                   />
-                  <button className="rounded-md bg-white px-2 py-1 text-xs ring-1 ring-slate-200" onClick={() => setAddOpen(false)}>Close</button>
+                  <button className="rounded-md bg-surface px-2 py-1 text-xs ring-1 ring-slate-200" onClick={() => setAddOpen(false)}>Close</button>
                 </div>
               )}
             </div>
@@ -1026,18 +1044,18 @@ export default function MonopolyCashTracker() {
 
         {/* Horizontal Bank strip (wide screens) */}
         <section className="mb-4 hidden lg:block">
-          <div className="flex items-center gap-3 rounded-xl bg-white px-3 py-2 shadow-sm ring-1 ring-slate-200">
+          <div className="flex items-center gap-3 rounded-xl bg-surface px-3 py-2 shadow-sm ring-1 ring-slate-200">
             <div className="whitespace-nowrap text-sm font-semibold">Bank — Properties</div>
             <div className="relative w-full overflow-hidden">
               <div className="no-scrollbar no-overscroll flex items-center gap-3 overflow-x-auto py-1 pl-1 pr-4">
                 {PROPERTIES.map((prop) => (
                   <div key={prop.name} className="shrink-0">
-                    <PropertyChip prop={prop} COLORS={COLORS} owner={propertyOwners[prop.name]} />
+                    <PropertyChip prop={prop} COLORS={colors} owner={propertyOwners[prop.name]} />
                   </div>
                 ))}
               </div>
-              <div className="pointer-events-none absolute left-0 top-0 h-full w-1.5 bg-gradient-to-r from-white to-transparent" />
-              <div className="pointer-events-none absolute right-0 top-0 h-full w-2 bg-gradient-to-l from-white to-transparent" />
+              <div className="pointer-events-none absolute left-0 top-0 h-full w-1.5 bg-gradient-to-r from-surface to-transparent" />
+              <div className="pointer-events-none absolute right-0 top-0 h-full w-2 bg-gradient-to-l from-surface to-transparent" />
             </div>
           </div>
         </section>
@@ -1047,7 +1065,7 @@ export default function MonopolyCashTracker() {
           {/* Players (order preserved; draggable to reorder) */}
           <section className="grid flex-1 grid-cols-1 gap-x-4 gap-y-3 md:grid-cols-2">
             {players.length === 0 ? (
-              <div className="col-span-1 rounded-xl bg-white p-6 text-center text-sm text-slate-500 ring-1 ring-slate-200 md:col-span-2">
+              <div className="col-span-1 rounded-xl bg-surface p-6 text-center text-sm text-slate-500 ring-1 ring-slate-200 md:col-span-2">
                 Add players to start a game!
               </div>
             ) : (
@@ -1082,7 +1100,7 @@ export default function MonopolyCashTracker() {
                     getProperty={getProperty}
                     getLevel={propertyLevel}
                     isMortgaged={isMortgaged}
-                    COLORS={COLORS}
+                    COLORS={colors}
                   />
                   )}
                 </div>
@@ -1092,7 +1110,7 @@ export default function MonopolyCashTracker() {
 
           {/* Quick Dice + Bank */}
           <section className="space-y-4 lg:w-[320px]">
-            <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+            <div className="rounded-xl bg-surface p-4 shadow-sm ring-1 ring-slate-200">
               <h2 className="mb-3 text-lg font-semibold">Quick Dice Roll</h2>
               <button
                 className={`mx-auto flex h-20 w-48 items-center justify-center gap-6 rounded-xl bg-slate-100 transition hover:bg-slate-200 ${isRolling ? "animate-pulse" : ""}`}
@@ -1117,7 +1135,7 @@ export default function MonopolyCashTracker() {
                 }}
               >
                 {diceValues.map((value, idx) => (
-                  <span key={idx} className="grid h-14 w-14 place-content-center rounded-lg bg-white text-2xl font-bold shadow-inner">
+                  <span key={idx} className="grid h-14 w-14 place-content-center rounded-lg bg-surface text-2xl font-bold shadow-inner">
                     {value}
                   </span>
                 ))}
@@ -1126,7 +1144,7 @@ export default function MonopolyCashTracker() {
                 {diceTotal === null ? "Tap the dice to roll." : `Total: ${diceTotal}`}
               </div>
             </div>
-            <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+            <div className="rounded-xl bg-surface p-4 shadow-sm ring-1 ring-slate-200">
               <h2 className="mb-2 text-lg font-semibold">Center Pot</h2>
               <p className="text-xs text-slate-500">When deducting with “Pay to center”, funds collect here. Drag this chip to a player to pay it out.</p>
               <div
@@ -1147,23 +1165,23 @@ export default function MonopolyCashTracker() {
                 <span className="text-lg text-slate-800">${centerPot.toLocaleString()}</span>
               </div>
             </div>
-            <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200 lg:hidden">
+            <div className="rounded-xl bg-surface p-4 shadow-sm ring-1 ring-slate-200 lg:hidden">
               <h2 className="mb-3 text-lg font-semibold">Bank — Properties</h2>
               <div className="grid grid-cols-1 gap-3 max-h-[420px] overflow-auto pr-3">
                 {PROPERTIES.map((prop) => (
-                  <PropertyChip key={prop.name} prop={prop} COLORS={COLORS} owner={propertyOwners[prop.name]} />
+                  <PropertyChip key={prop.name} prop={prop} COLORS={colors} owner={propertyOwners[prop.name]} />
                 ))}
               </div>
             </div>
 
             {false && (
-              <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+              <div className="rounded-xl bg-surface p-4 shadow-sm ring-1 ring-slate-200">
                 <h2 className="mb-2 text-lg font-semibold">Custom Price Chip</h2>
                 <div className="flex gap-2">
                   <input
                     type="number"
                     placeholder="Amount"
-                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+                    className="w-full rounded-md border border-slate-300 bg-surface px-3 py-2"
                     value={newCustom}
                     onChange={(e) => setNewCustom(e.target.value)}
                     onKeyDown={(e) => {
@@ -1198,11 +1216,11 @@ export default function MonopolyCashTracker() {
             )}
 
             {/* Paying Rent */}
-            <div className="relative rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+            <div className="relative rounded-xl bg-surface p-4 shadow-sm ring-1 ring-slate-200">
               <h2 className="mb-3 text-lg font-semibold">Paying Rent</h2>
               {/* tiny dice input in the corner */}
               <div className="absolute right-3 top-3">
-                <input type="number" min={0} className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs" value={rentForm.diceTotal}
+                <input type="number" min={0} className="w-16 rounded-md border border-slate-300 bg-surface px-2 py-1 text-xs" value={rentForm.diceTotal}
                   onChange={(e) => setRentForm({ ...rentForm, diceTotal: (e.target as HTMLInputElement).value })} placeholder="dice" />
               </div>
 
@@ -1210,7 +1228,7 @@ export default function MonopolyCashTracker() {
                 <div>
                   <label className="block text-sm font-medium text-slate-700">Player landed</label>
                   <select
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                    className="mt-1 w-full rounded-md border border-slate-300 bg-surface px-3 py-2 text-sm"
                     value={rentForm.playerId}
                     onChange={(e) => setRentForm({ ...rentForm, playerId: e.target.value })}
                   >
@@ -1222,7 +1240,7 @@ export default function MonopolyCashTracker() {
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700">Landed on property</label>
-                  <input list="prop-names" className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2" value={rentForm.property}
+                  <input list="prop-names" className="mt-1 w-full rounded-md border border-slate-300 bg-surface px-3 py-2" value={rentForm.property}
                     onChange={(e) => setRentForm({ ...rentForm, property: (e.target as HTMLInputElement).value })} placeholder="Start typing property" />
                   <datalist id="prop-names">
                     {PROPERTIES.map((p) => (
@@ -1241,14 +1259,14 @@ export default function MonopolyCashTracker() {
                 >
                   Pay Rent
                 </button>
-                <button className="rounded-lg bg-white px-4 py-2 text-sm font-medium ring-1 ring-slate-200 hover:bg-slate-50" onClick={() => setRentForm({ playerId: "", property: "", diceTotal: "" })}>
+                <button className="rounded-lg bg-surface px-4 py-2 text-sm font-medium ring-1 ring-slate-200 hover:bg-slate-50" onClick={() => setRentForm({ playerId: "", property: "", diceTotal: "" })}>
                   Clear
                 </button>
               </div>
             </div>
 
             {/* Trade Panel */}
-            <div className={`rounded-xl bg-white shadow-sm ring-1 ring-slate-200 ${tradeOpen ? "p-4" : "p-3"}`}>
+            <div className={`rounded-xl bg-surface shadow-sm ring-1 ring-slate-200 ${tradeOpen ? "p-4" : "p-3"}`}>
               {tradeOpen ? (
                 <div className="flex items-center justify-between">
                   <div className="text-left text-lg font-semibold">Trade</div>
@@ -1268,7 +1286,7 @@ export default function MonopolyCashTracker() {
                     <div className="flex flex-col sm:w-40">
                       <label className="text-xs font-semibold uppercase text-slate-500">From</label>
                       <select
-                        className="mt-1 truncate rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                        className="mt-1 truncate rounded-md border border-slate-300 bg-surface px-3 py-2 text-sm"
                         value={tradeForm.fromId}
                         onChange={(e) => setTradeForm((f) => ({ ...f, fromId: e.target.value, props: [] }))}
                       >
@@ -1281,7 +1299,7 @@ export default function MonopolyCashTracker() {
                     <div className="flex flex-col sm:w-40">
                       <label className="text-xs font-semibold uppercase text-slate-500">To</label>
                       <select
-                        className="mt-1 truncate rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                        className="mt-1 truncate rounded-md border border-slate-300 bg-surface px-3 py-2 text-sm"
                         value={tradeForm.toId}
                         onChange={(e) => setTradeForm((f) => ({ ...f, toId: e.target.value }))}
                       >
@@ -1339,7 +1357,7 @@ export default function MonopolyCashTracker() {
                       <input
                         type="number"
                         min={0}
-                        className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+                        className="mt-1 w-full rounded-md border border-slate-300 bg-surface px-3 py-2"
                         value={tradeForm.cash}
                         onChange={(e) => setTradeForm((f) => ({ ...f, cash: e.target.value }))}
                       />
@@ -1397,7 +1415,7 @@ export default function MonopolyCashTracker() {
                         <input
                           type="number"
                           min={0}
-                          className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+                          className="mt-1 w-full rounded-md border border-slate-300 bg-surface px-3 py-2"
                           value={tradeForm.exchangeCash}
                           onChange={(e) => setTradeForm((f) => ({ ...f, exchangeCash: e.target.value }))}
                         />
@@ -1445,7 +1463,7 @@ function PropertyChip({ prop, COLORS, owner }: { prop: any; COLORS: any; owner?:
     <div
       draggable={!isOwned}
       onDragStart={handleDragStart}
-      className={`select-none rounded-md bg-white px-2.5 py-1.5 text-sm ring-1 ring-slate-200 flex items-center justify-between gap-2.5 ${
+      className={`select-none rounded-md bg-surface px-2.5 py-1.5 text-sm ring-1 ring-slate-200 flex items-center justify-between gap-2.5 ${
         isOwned ? "cursor-not-allowed opacity-40" : "cursor-grab active:cursor-grabbing"
       }`}
       style={{ boxShadow: `inset 0 0 0 2px ${color.hex}30, 0 0 10px 1px ${color.hex}40` }}
@@ -1491,12 +1509,12 @@ function TinyHouses({ level, colorHex }: { level: number; colorHex: string }) {
 // ===== Player Card =====
 function OutCard({ player, onRemove }: { player: Player; onRemove: () => void }) {
   return (
-    <div className="flex items-center justify-between rounded-xl bg-white p-4 shadow-sm ring-2 ring-slate-200">
+    <div className="flex items-center justify-between rounded-xl bg-surface p-4 shadow-sm ring-2 ring-slate-200">
       <div>
         <div className="text-sm uppercase tracking-wide text-slate-400">Out of the game</div>
         <div className="text-xl font-semibold text-slate-400">{player.name}</div>
       </div>
-      <button className="rounded-md bg-white px-2 py-1 text-xs font-medium text-rose-600 ring-1 ring-rose-200 hover:bg-rose-50" onClick={onRemove}>
+      <button className="rounded-md bg-surface px-2 py-1 text-xs font-medium text-rose-600 ring-1 ring-rose-200 hover:bg-rose-50" onClick={onRemove}>
         Remove
       </button>
     </div>
@@ -1562,7 +1580,7 @@ function PlayerCard({
 
   return (
     <div
-      className={`rounded-xl bg-white p-4 shadow-sm ring-2 transition ${
+      className={`rounded-xl bg-surface p-4 shadow-sm ring-2 transition ${
         dragOver ? "ring-blue-400" : selected ? "ring-blue-300" : "ring-slate-200"
       }`}
       onClick={onSelect}
@@ -1605,7 +1623,7 @@ function PlayerCard({
             +$200 GO
           </button>
           <button
-            className="rounded-md bg-white px-2 py-1 text-xs font-medium text-rose-600 ring-1 ring-rose-200 hover:bg-rose-50"
+            className="rounded-md bg-surface px-2 py-1 text-xs font-medium text-rose-600 ring-1 ring-rose-200 hover:bg-rose-50"
             onClick={(e) => {
               e.stopPropagation();
               onRemove();
@@ -1651,7 +1669,7 @@ function PlayerCard({
             const mort = isMortgaged(name);
             const glow = full ? { boxShadow: `0 0 0 1px ${color.hex}, 0 0 10px 1px ${color.hex}66` } : {};
             return (
-              <div key={name} className="flex items-center justify-between gap-2 rounded-md bg-white px-2 py-1 text-xs ring-1 ring-slate-200" style={{ color: color.hex, ...glow }}>
+              <div key={name} className="flex items-center justify-between gap-2 rounded-md bg-surface px-2 py-1 text-xs ring-1 ring-slate-200" style={{ color: color.hex, ...glow }}>
                 <div className="min-w-0 flex-1 truncate text-slate-800" style={{ color: color.hex }}>
                   {name}
                   {mort && <span className="ml-2 rounded bg-slate-200 px-1 py-0.5 text-[10px] uppercase text-slate-700">MORTGAGED</span>}
@@ -1729,7 +1747,7 @@ function PlayerCard({
           <input
             type="number"
             min={1}
-            className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+            className="mt-1 w-full rounded-md border border-slate-300 bg-surface px-3 py-2"
             value={custom}
             onChange={(e) => setCustom(e.target.value)}
             onKeyDown={(e) => {
