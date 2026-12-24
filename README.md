@@ -39,6 +39,7 @@ The top bar has a switch: the laptop icon is **Laptop only** (how every session 
 - **Same Wi-Fi:** no STUN or TURN servers are used, and both ends throw away any address that isn't local, so there's no route in from outside. A VPN that joins two networks can still count as local. Some guest and campus networks stop devices from reaching each other, and then phones can't join.
 - **Who can do what:** each code belongs to one player. Phones only send requests. The banker's browser checks who sent it and works out the amount itself.
 - **What's kept:** nothing. Codes live in the banker's tab and are gone when it closes, refreshes, starts a new game or goes back to Laptop only. A phone that reloads scans again. The banker's autosave and named saves work as before and hold no codes.
+- **History:** tapping the balance shows a player their own transactions. The banker's History has everyone's.
 - **Lifting a mortgage** is a request. It shows up on the banker's screen to approve or decline.
 - **Trades** go through the banker.
 

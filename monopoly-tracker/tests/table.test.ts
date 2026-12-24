@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { GameState } from "../src/game/rules.ts";
-import { act, answerLift, openLifts, parseAction, viewFor, type PhoneAction, type Table } from "../src/game/table.ts";
+import type { GameState, Txn } from "../src/game/rules.ts";
+import { act, answerLift, historyFor, openLifts, parseAction, viewFor, type PhoneAction, type Table } from "../src/game/table.ts";
 
 const start = (): Table => ({
   requests: [],
@@ -131,4 +131,27 @@ test("a request to lift a mortgage can't be approved without the cash, and goes 
   assert.equal(openLifts({ ...table, game: { ...table.game, mortgages: {} } }).length, 0);
   const sold = { ...table, game: { ...table.game, players: table.game.players.map((p) => ({ ...p, properties: [] })) } };
   assert.equal(openLifts(sold).length, 0);
+});
+
+test("a player's history has only their own money, told from their side", () => {
+  const t = (more: Partial<Txn> & Pick<Txn, "kind">): Txn => ({ id: crypto.randomUUID(), ts: 1, ...more });
+  const { players } = start().game;
+  const history = [
+    t({ kind: "transfer", fromId: "ben", toId: "ana", amount: 50, note: "Rent for Boardwalk" }),
+    t({ kind: "mortgage", playerId: "ben", propertyName: "Baltic Avenue", amount: 30 }),
+    t({ kind: "transfer", fromId: "BANK", toId: "ben", amount: 30, note: "Mortgage Baltic Avenue" }),
+    t({ kind: "add", playerId: "ben", amount: 200, note: "Pass GO" }),
+    t({ kind: "subtract", playerId: "ben", amount: 20, note: "-20" }),
+    t({ kind: "transfer", fromId: "ana", toId: "ben", amount: 0, note: "Trade: Boardwalk ⇄ no properties" }),
+  ];
+  const of = (id: string) => historyFor(history, players, id).map((l) => [l.text, l.amount]);
+  assert.deepEqual(of("ben"), [
+    ["Rent for Boardwalk to Ana", -50],
+    ["Mortgage Baltic Avenue", 30],
+    ["Pass GO", 200],
+    ["To the bank", -20],
+    ["Trade with Ana: Boardwalk ⇄ no properties", 0],
+  ]);
+  assert.deepEqual(of("ana"), [["Rent for Boardwalk from Ben", 50], ["Trade with Ben: Boardwalk ⇄ no properties", 0]]);
+  assert.deepEqual(of("cal"), []);
 });

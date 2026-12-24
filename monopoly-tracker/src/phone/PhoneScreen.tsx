@@ -50,6 +50,7 @@ export default function PhoneScreen({
   const game = gameFromView(view);
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [openName, setOpenName] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [rollFor, setRollFor] = useState<string | null>(null);
 
   const others = view.others.filter((p) => !p.out);
@@ -83,10 +84,10 @@ export default function PhoneScreen({
           <h1 className="truncate text-4xl font-bold leading-tight">{me.name}</h1>
           <span className={`h-3 w-3 shrink-0 rounded-full ${connected ? "bg-emerald-300" : "bg-amber-400"}`} title={connected ? "Connected" : "Reconnecting"} />
         </div>
-        <div className="flex flex-1 items-center" style={{ containerType: "inline-size" }}>
+        <button className="flex flex-1 items-center text-left" style={{ containerType: "inline-size" }} aria-label={`${money(me.cash)}. Show your history`} onClick={() => setHistoryOpen(true)}>
           {/* As big as the box allows, however many digits there are */}
-          <div className="font-bold leading-none tracking-tight tabular-nums" style={{ fontSize: `min(7.5rem, ${Math.round(160 / money(me.cash).length)}cqw)` }} data-testid="cash">{money(me.cash)}</div>
-        </div>
+          <span className="font-bold leading-none tracking-tight tabular-nums" style={{ fontSize: `min(7.5rem, ${Math.round(160 / money(me.cash).length)}cqw)` }} data-testid="cash">{money(me.cash)}</span>
+        </button>
         {connected ? (
           <p className="text-lg font-semibold text-white/75">{me.properties.length} {me.properties.length === 1 ? "property" : "properties"}</p>
         ) : (
@@ -146,6 +147,27 @@ export default function PhoneScreen({
       </section>
 
       {opened && !me.out && <PropertySheet name={opened} view={view} game={game} locked={locked} send={send} onClose={() => setOpenName(null)} />}
+      {historyOpen && (
+        <Sheet title="Your history" onClose={() => setHistoryOpen(false)}>
+          {view.history.length === 0 ? (
+            <p className="py-4 text-center text-white/60">Nothing yet.</p>
+          ) : (
+            <ul className="max-h-[55dvh] divide-y divide-white/10 overflow-y-auto overscroll-contain">
+              {view.history.map((h) => (
+                <li key={h.id} className="flex items-center justify-between gap-4 py-2.5">
+                  <span className="min-w-0">
+                    <span className="block font-semibold leading-tight">{h.text}</span>
+                    <span className="text-xs text-white/60">{new Date(h.ts).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}</span>
+                  </span>
+                  {h.amount !== 0 && (
+                    <span className={`shrink-0 pr-1 text-lg font-bold tabular-nums ${h.amount > 0 ? "text-emerald-400" : ""}`}>{h.amount > 0 ? "+" : "-"}{money(Math.abs(h.amount))}</span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Sheet>
+      )}
       {rollFor && picked && (
         <Sheet title="Enter dice value" onClose={() => setRollFor(null)}>
           <div className="grid grid-cols-6 gap-2">

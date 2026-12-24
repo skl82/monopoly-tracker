@@ -242,7 +242,7 @@ export default function MonopolyCashTracker() {
   const phones = usePhones({
     players,
     onAction: (playerId, action) => runAs(playerId, action),
-    viewOf: (playerId) => viewFor(tableRef.current, playerId),
+    viewOf: (playerId) => viewFor(tableRef.current, playerId, history),
   });
 
   /** Runs a player's action, whether it came from their phone or the banker pressed it for them. */
@@ -261,7 +261,7 @@ export default function MonopolyCashTracker() {
   const { refresh: refreshPhones } = phones;
   useEffect(() => {
     refreshPhones();
-  }, [refreshPhones, players, levels, mortgages, evenBuildEnforced, requests, lifts]);
+  }, [refreshPhones, players, levels, mortgages, evenBuildEnforced, requests, lifts, history]);
 
   const addPlayer = (name: string) => {
     if (!name.trim()) return;

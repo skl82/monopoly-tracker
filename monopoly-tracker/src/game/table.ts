@@ -218,9 +218,45 @@ export type PhoneView = {
   owe: RentRequest[];
   asked: RentRequest[];
   lifts: LiftRequest[];
+  history: HistoryLine[];
 };
 
-export function viewFor(table: Table, playerId: string): PhoneView | null {
+/** One line of a player's own history. `amount` is what it did to their cash, 0 for a swap of properties. */
+export type HistoryLine = { id: string; ts: number; text: string; amount: number };
+
+const HISTORY_LINES = 100;
+
+/** What the banker's history says about one player, told from their side. Newest first, like the original. */
+export function historyFor(history: Txn[], players: Player[], playerId: string): HistoryLine[] {
+  const nameOf = (id?: string) => players.find((p) => p.id === id)?.name ?? "someone who left";
+  const line = (t: Txn): { text: string; amount: number } | null => {
+    const amount = t.amount ?? 0;
+    // The + and - buttons only note the number, which the line already shows.
+    const note = t.note && !/^(Custom )?[+-]?\$?\d+$/.test(t.note) ? t.note : null;
+    if (t.kind === "add" && t.playerId === playerId) return { text: note ?? "From the bank", amount };
+    if (t.kind === "subtract" && t.playerId === playerId) return { text: note ?? "To the bank", amount: -amount };
+    if (t.kind === "transfer" && (t.fromId === playerId || t.toId === playerId)) {
+      const paid = t.fromId === playerId;
+      const other = paid ? t.toId : t.fromId;
+      if (other === "BANK") return { text: note ?? (paid ? "To the bank" : "From the bank"), amount: paid ? -amount : amount };
+      if (amount === 0) return { text: (note ?? "Trade").replace(/^Trade/, `Trade with ${nameOf(other)}`), amount };
+      return { text: `${note ?? "Payment"} ${paid ? "to" : "from"} ${nameOf(other)}`, amount: paid ? -amount : amount };
+    }
+    if (t.kind === "bankrupt" && t.playerId === playerId) return { text: `Out of the game. Everything went to ${nameOf(t.toId)}`, amount: -amount };
+    if (t.kind === "bankrupt" && t.toId === playerId) return { text: `${t.note} went out and you got everything`, amount: amount - (t.interest ?? 0) };
+    // The rest (buying, building, mortgaging) comes with one of the lines above that has the money.
+    return null;
+  };
+  const lines: HistoryLine[] = [];
+  for (const t of history) {
+    const l = line(t);
+    if (l) lines.push({ id: t.id, ts: t.ts, ...l });
+    if (lines.length === HISTORY_LINES) break;
+  }
+  return lines;
+}
+
+export function viewFor(table: Table, playerId: string, history: Txn[] = []): PhoneView | null {
   const me = playerById(table.game, playerId);
   if (!me) return null;
   const { game, requests } = table;
@@ -234,6 +270,7 @@ export function viewFor(table: Table, playerId: string): PhoneView | null {
     owe: requests.filter((r) => r.payerId === playerId),
     asked: requests.filter((r) => r.ownerId === playerId),
     lifts: openLifts(table).filter((l) => l.playerId === playerId),
+    history: historyFor(history, game.players, playerId),
   };
 }
 
