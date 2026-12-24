@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { BankerLink, newSeat, type Seat } from "../src/net/bankerLink.ts";
 import { isLocalAddress, keepLocalCandidates } from "../src/net/localOnly.ts";
-import { joinHash, readJoinHash } from "../src/net/messages.ts";
+import { answerPurpose, joinHash, offerPurpose, readJoinHash, type Credential } from "../src/net/messages.ts";
 import { newId, newKey, open, seal } from "../src/net/seal.ts";
 import { withPeerFields } from "../src/net/signal.ts";
 
@@ -43,4 +44,95 @@ test("handshakes carry the PeerJS fields the public server insists on", () => {
   assert.ok(offer.connectionId && offer.sdp.sdp.startsWith("v=0"));
   assert.deepEqual({ seat: "abcd", box: "sealed" }, { seat: (offer as { seat?: string }).seat, box: (offer as { box?: string }).box });
   assert.equal(withPeerFields("ANSWER", { gone: true }).sdp.type, "answer");
+});
+
+test("a code works once, and the phone that used it gets back in with its own pass", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  type Fake = Record<string, unknown> & { sent: Record<string, unknown>[] };
+  let socket!: Fake & { onmessage: (e: { data: string }) => void };
+  let pc!: { ondatachannel: (e: { channel: unknown }) => void };
+  class FakeSocket {
+    static OPEN = 1;
+    readyState = 1;
+    sent: Record<string, unknown>[] = [];
+    constructor() {
+      socket = this as unknown as typeof socket;
+    }
+    send(text: string) {
+      this.sent.push(JSON.parse(text));
+    }
+    close() {}
+  }
+  class FakePeer {
+    iceGatheringState = "complete";
+    localDescription = { sdp: "v=0" };
+    constructor() {
+      pc = this as unknown as typeof pc;
+    }
+    async setRemoteDescription() {}
+    async setLocalDescription() {}
+    async createAnswer() {}
+    async getStats() {
+      return new Map();
+    }
+    close() {}
+  }
+  const globals = globalThis as unknown as Record<string, unknown>;
+  const real = [globals.WebSocket, globals.RTCPeerConnection];
+  [globals.WebSocket, globals.RTCPeerConnection] = [FakeSocket, FakePeer];
+  t.after(() => ([globals.WebSocket, globals.RTCPeerConnection] = real));
+
+  let seat: Seat = newSeat("ana");
+  const bank = new BankerLink("ws://test", "bank", "token", [seat], { onMessage: () => {}, onJoined: () => {}, onChange: () => {}, onSeat: (s) => (seat = s) });
+  const settle = () => new Promise((done) => setImmediate(done));
+
+  /** Tries to join. The phone's end of the connection, or null if the banker turned it away. */
+  const join = async ({ seat: name, key }: Credential) => {
+    socket.sent = [];
+    socket.onmessage({ data: JSON.stringify({ type: "OFFER", src: "phone", payload: { seat: name, box: seal(key, offerPurpose("bank"), { n: "1", sdp: "v=0" }) } }) });
+    await settle();
+    const payload = socket.sent[0]?.payload as { gone?: boolean; box?: string } | undefined;
+    if (!payload || payload.gone) return null;
+    assert.ok(open(key, answerPurpose("bank"), payload.box));
+    const channel = {
+      readyState: "open",
+      got: [] as (Record<string, string>)[],
+      send: (text: string) => channel.got.push(JSON.parse(text)),
+      onmessage: (() => {}) as (e: { data: string }) => void,
+    };
+    pc.ondatachannel({ channel });
+    await settle();
+    return { got: channel.got, say: (m: object) => channel.onmessage({ data: JSON.stringify(m) }) };
+  };
+
+  const scanned = seat.code;
+  const first = await join(scanned);
+  const pass = first?.got.find((m) => m.t === "pass") as unknown as Credential;
+  assert.ok(pass && pass.key !== scanned.key);
+  assert.deepEqual(seat.code, scanned, "still good until the phone has its pass, in case the connection drops");
+  first!.say({ t: "kept" });
+  assert.notEqual(seat.code.key, scanned.key);
+
+  assert.equal(await join(scanned), null, "a used code is turned away");
+  assert.ok(!first!.got.some((m) => m.t === "bye"), "and the phone that's in stays in");
+  const back = await join(pass);
+  assert.ok(back && !back.got.some((m) => m.t === "pass"));
+
+  // The code now on screen lets a new phone take over, which ends the old phone's pass.
+  const second = await join(seat.code);
+  assert.ok(second?.got.some((m) => m.t === "pass"));
+  assert.ok(back!.got.some((m) => m.t === "bye"));
+  assert.equal(await join(pass), null);
+
+  // A pass proves the phone has it, so the code goes even if "kept" got lost.
+  const lost = seat.code;
+  assert.ok(await join(seat.pass!));
+  assert.equal(await join(lost), null);
+
+  // "New code" ends everything the old seat had.
+  const old = seat;
+  bank.setSeats([(seat = newSeat("ana"))]);
+  assert.equal(await join(old.code), null);
+  assert.equal(await join(old.pass!), null);
+  bank.close();
 });

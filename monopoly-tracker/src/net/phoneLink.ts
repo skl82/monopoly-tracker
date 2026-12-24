@@ -20,7 +20,8 @@ const MAX_TRIES = 5;
 
 export class PhoneLink {
   private readonly url: string;
-  private readonly code: JoinCode;
+  /** Starts as the scanned code. Once in, the banker swaps it for a pass that only this page holds. */
+  private code: JoinCode;
   private readonly events: PhoneLinkEvents;
   private pc: RTCPeerConnection | null = null;
   private channel: RTCDataChannel | null = null;
@@ -116,7 +117,7 @@ export class PhoneLink {
         if (message.type === "EXPIRE") return this.lost("The banker's browser isn't open, or phones are switched off there.");
         if (message.type !== "ANSWER") return;
         const payload = message.payload as { gone?: unknown; box?: unknown } | null;
-        if (payload?.gone) return this.stop("This code no longer works. Ask the banker for a new one.");
+        if (payload?.gone) return this.stop("This code was already used or replaced. Scan the one on the banker's screen now.");
         const answer = open(key, answerPurpose(bankerId), payload?.box) as Handshake | null;
         if (!answer || answer.n !== n || typeof answer.sdp !== "string") return;
         answered = true;
@@ -159,7 +160,10 @@ export class PhoneLink {
       this.lastHeard = Date.now();
       const message = JSON.parse(event.data) as ToPhone;
       if (message.t === "ping") this.send({ t: "pong" });
-      else if (message.t === "bye") this.stop(message.reason);
+      else if (message.t === "pass") {
+        this.code = { bankerId: this.code.bankerId, seat: message.seat, key: message.key };
+        this.send({ t: "kept" });
+      } else if (message.t === "bye") this.stop(message.reason);
       else this.events.onMessage(message);
     };
     channel.onclose = () => this.lost("Lost the banker's browser.");

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Player } from "../game/rules.ts";
 import { parseAction, type PhoneAction, type PhoneView, type TableOutcome } from "../game/table.ts";
-import { BankerLink, type Seat } from "../net/bankerLink.ts";
+import { BankerLink, newSeat, type Seat } from "../net/bankerLink.ts";
 import { joinHash } from "../net/messages.ts";
-import { newId, newKey } from "../net/seal.ts";
+import { newId } from "../net/seal.ts";
 import { SIGNAL_URL } from "../net/signal.ts";
 
 // Codes live in this tab's memory and nowhere else. Closing or refreshing the tab, starting a
@@ -11,8 +11,6 @@ import { SIGNAL_URL } from "../net/signal.ts";
 type Session = { on: boolean; id: string; token: string; seats: Seat[] };
 
 const newSession = (on = false): Session => ({ on, id: newId(), token: newId(), seats: [] });
-
-const newSeat = (playerId: string): Seat => ({ playerId, seat: newId(8), key: newKey() });
 
 /** One seat for each player still in the game, keeping the codes that already exist. */
 function seatsFor(players: Player[], seats: Seat[]): Seat[] {
@@ -63,6 +61,7 @@ export function usePhones(options: {
     if (!on) return;
     const banker = new BankerLink(SIGNAL_URL, id, token, seatsRef.current, {
       onChange: setLink,
+      onSeat: (seat) => setSession((s) => ({ ...s, seats: s.seats.map((x) => (x.id === seat.id ? seat : x)) })),
       onJoined: sendView,
       onMessage: (playerId, raw) => {
         const message = raw as { t?: unknown; n?: unknown; action?: unknown };
@@ -96,7 +95,7 @@ export function usePhones(options: {
     newCode: (playerId: string) => setSession((s) => ({ ...s, seats: s.seats.map((x) => (x.playerId === playerId ? newSeat(playerId) : x)) })),
     linkFor: (playerId: string) => {
       const seat = seats.find((s) => s.playerId === playerId);
-      return seat ? siteAddress() + joinHash({ bankerId: id, seat: seat.seat, key: seat.key }) : null;
+      return seat ? siteAddress() + joinHash({ bankerId: id, ...seat.code }) : null;
     },
     notify: useCallback((playerId: string, text: string) => linkRef.current?.send(playerId, { t: "note", text }), []),
     refresh: useCallback(() => latest.current.players.forEach((p) => sendView(p.id)), [sendView]),
