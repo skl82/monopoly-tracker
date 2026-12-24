@@ -9,12 +9,14 @@ A convenient dashboard for Monopoly nights. Instead of shuffling paper money, ev
 - **Players and cash:** add, remove, and drag to reorder players. Quick +/- buttons for every bill size, custom amounts, and a one-tap "+$200 GO".
 - **Buying property:** drag a property chip from the bank strip onto a player. Owned chips are dimmed so they can't be bought twice.
 - **Rent calculator:** pick who landed where and the rent is computed from the full US rule set: doubled rent on an unimproved full set, 1-4 houses or a hotel, railroads by count owned, and utilities from the dice roll. Mortgaged properties collect nothing.
-- **Houses and hotels:** build or sell one at a time (sales refund 50%) or add a house across a whole color set. The even-build rule is on by default and can be turned off under Game Rules.
+- **Houses and hotels:** build or sell one at a time (sales refund 50%) or add a house across a whole color set. Building always needs the full set with none of it mortgaged. The even-build rule is on by default and can be turned off under Game Rules.
 - **Mortgages:** mortgage for 50% of the price, lift for 110%. Blocked while buildings are standing.
 - **Trades:** swap properties plus optional cash in either direction.
 - **Center pot:** a "Pay to center" toggle sends taxes and fees into a Free Parking pot. Drag the pot chip onto a player to pay it out.
 - **Dice, history, undo/redo:** an animated two-dice roller, plus a typed transaction log that undo and redo replay.
 - **Saves:** the current game autosaves on every change. Named saves keep the five most recent games.
+- **Phones:** players on the same Wi-Fi scan a code to see their own cash and properties, ask each other for rent, pay it, build and mortgage. The banker's browser runs the game and applies every change. See [Phones](#phones).
+- **Going out:** rent is paid in full or not at all. A player who is short sells houses and mortgages first. If that still can't cover it they're out, and the player they owe gets everything, as in the official rules.
 - **Mobile layout:** below 768px the toolbar folds into a "Game controls" menu so it works on a phone at the table.
 
 ## How it's built
@@ -26,7 +28,19 @@ A convenient dashboard for Monopoly nights. Instead of shuffling paper money, ev
 | Storage | [Dexie](https://dexie.org) (IndexedDB) for named saves, `localStorage` for the autosave |
 | Hosting | Vercel, deployed on every push to `main`, with Vercel Analytics |
 
-There's no backend: all game state stays in the player's browser, so nobody needs an account and nothing leaves the device.
+There's no backend: all game state stays in the banker's browser, so nobody needs an account. Unless you open it to phones, the game never leaves the device.
+
+## Phones
+
+The top bar has a switch: **Laptop only** (how every session starts) or **Phones**. Pick Phones and show each player their code. Click Phones again to bring the codes back. The banker's tab has to stay open.
+
+- **How they connect:** WebRTC, straight between the phone and the banker's browser. A PeerServer introduces them (the free public one at `0.peerjs.com` by default, or your own through `VITE_SIGNAL_URL`). It sees each device's public IP address, like any site you visit, and encrypted messages it can't read.
+- **Same Wi-Fi:** no STUN or TURN servers are used, and both ends throw away any address that isn't local, so there's no route in from outside. A VPN that joins two networks can still count as local. Some guest and campus networks stop devices from reaching each other, and then phones can't join.
+- **Who can do what:** each code belongs to one player. Phones only send requests. The banker's browser checks who sent it and works out the amount itself.
+- **What's kept:** nothing. Codes live in the banker's tab and are gone when it closes, refreshes, starts a new game or goes back to Laptop only. A phone that reloads scans again. The banker's autosave and named saves work as before and hold no codes.
+- **Trades** go through the banker.
+
+To try it from your computer, run `npm run dev:phones` and open the `localhost` address it prints. The codes then point phones at your computer over the Wi-Fi.
 
 ## Run it locally
 
@@ -36,13 +50,17 @@ npm install
 npm run dev
 ```
 
-`npm run build` type-checks and produces a static build in `monopoly-tracker/dist/`.
+`npm test` checks the rules and the phone messages. `npm run build` type-checks and produces a static build in `monopoly-tracker/dist/`.
 
 ## Project layout
 
 ```
 monopoly-tracker/
-  src/MonopolyCashTracker.tsx   # the app: board data, rent rules, player cards, panels
+  src/MonopolyCashTracker.tsx   # the banker's view: player cards, panels, history
+  src/game/rules.ts             # board data and every rule, shared by both views
+  src/game/table.ts             # what a phone may ask for, and rent requests
+  src/phone/                    # the phone view, and the banker's Phones panel
+  src/net/                      # the connection: codes, encryption, local-only check
   src/db.ts                     # Dexie database for saved games
   src/main.tsx                  # entry point
 ```
