@@ -70,7 +70,7 @@ test("selling refunds half, mortgaging pays half, lifting costs 110%", () => {
   const m = ok(r.mortgage(g, "a", "Boardwalk")).game;
   assert.equal(cash(m, "a"), 300);
   assert.equal(cash(ok(r.unmortgage(m, "a", "Boardwalk")).game, "a"), 80);
-  assert.match(refused(r.mortgage(game([player("a", 0, BLUES)], { levels: { Boardwalk: 1 } }), "a", "Boardwalk")), /houses/);
+  assert.match(refused(r.mortgage(game([player("a", 0, BLUES)], { levels: { Boardwalk: 1 } }), "a", "Boardwalk")), /Sell every house/);
 });
 
 test("nobody can touch someone else's property", () => {
@@ -123,4 +123,21 @@ test("going out hands everything to the creditor, by the official rules", () => 
 test("interest on mortgages never takes the creditor below zero", () => {
   const g = game([player("a", 0, ["Boardwalk"]), player("b", 5)], { mortgages: { Boardwalk: true } });
   assert.equal(cash(ok(r.goBankrupt(g, "a", "b", 50)).game, "b"), 0);
+});
+
+test("a house anywhere in the set stops every property in it being mortgaged", () => {
+  for (const evenBuildEnforced of [true, false]) {
+    const g = game([player("a", 0, [...BLUES, "Baltic Avenue"])], { levels: { Boardwalk: 1 }, evenBuildEnforced });
+    assert.match(refused(r.mortgage(g, "a", "Park Place")), /Sell every house on the Dark Blue set/);
+    ok(r.mortgage(g, "a", "Baltic Avenue"));
+    ok(r.mortgage(ok(r.sell(g, "a", "Boardwalk")).game, "a", "Park Place"));
+  }
+});
+
+test("houses come off evenly, unless the switch is off", () => {
+  const levels = { Boardwalk: 3, "Park Place": 3 };
+  const once = ok(r.sell(game([player("a", 0, BLUES)], { levels }), "a", "Boardwalk")).game;
+  assert.match(refused(r.sell(once, "a", "Boardwalk")), /evenly/);
+  ok(r.sell(ok(r.sell(once, "a", "Park Place")).game, "a", "Boardwalk"));
+  ok(r.sell({ ...once, evenBuildEnforced: false }, "a", "Boardwalk"));
 });

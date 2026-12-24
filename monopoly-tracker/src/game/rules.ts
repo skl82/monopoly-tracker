@@ -182,14 +182,22 @@ export function buildProblem(game: GameState, playerId: string, name: string): s
 }
 
 export function sellProblem(game: GameState, playerId: string, name: string): string | null {
-  return notYours(game, playerId, name) ?? (levelOf(game, name) <= 0 ? "No houses to sell there." : null);
+  const mine = notYours(game, playerId, name);
+  if (mine) return mine;
+  const level = levelOf(game, name);
+  if (level <= 0) return "No houses to sell there.";
+  if (game.evenBuildEnforced && level < Math.max(...setNames(getProperty(name)!.color).map((n) => levelOf(game, n))))
+    return "Sell houses evenly across the set, starting with the property that has the most.";
+  return null;
 }
 
 export function mortgageProblem(game: GameState, playerId: string, name: string): string | null {
   const mine = notYours(game, playerId, name);
   if (mine) return mine;
   if (isMortgaged(game, name)) return `${name} is already mortgaged.`;
-  if (levelOf(game, name) > 0) return "Sell its houses before mortgaging.";
+  // The whole set, not just this property: the official rules want every building in the group sold first.
+  const { color } = getProperty(name)!;
+  if (setNames(color).some((n) => levelOf(game, n) > 0)) return `Sell every house on the ${COLORS[color].label} set before mortgaging.`;
   return null;
 }
 

@@ -9,7 +9,7 @@ A convenient dashboard for Monopoly nights. Instead of shuffling paper money, ev
 - **Players and cash:** add, remove, and drag to reorder players. Quick +/- buttons for every bill size, custom amounts, and a one-tap "+$200 GO".
 - **Buying property:** drag a property chip from the bank strip onto a player. Owned chips are dimmed so they can't be bought twice, and a player who can't cover the price is turned down.
 - **Rent calculator:** pick who landed where and the rent is computed from the full US rule set: doubled rent on an unimproved full set, 1-4 houses or a hotel, railroads by count owned, and utilities from the dice roll. Mortgaged properties collect nothing.
-- **Houses and hotels:** build or sell one at a time (sales refund 50%) or add a house across a whole color set. Building always needs the full set with none of it mortgaged. The even-build rule is on by default and can be turned off under Game Rules.
+- **Houses and hotels:** build or sell one at a time (sales refund 50%) or add a house across a whole color set. Building always needs the full set with none of it mortgaged. Every house in a set has to be sold before any of it is mortgaged. The even-build rule covers building and selling. It is on by default and can be turned off under Game Rules.
 - **Mortgages:** mortgage for 50% of the price, lift for 110%. Blocked while buildings are standing.
 - **Trades:** swap properties plus optional cash in either direction.
 - **Center pot:** a "Pay to center" toggle sends taxes and fees into a Free Parking pot. Drag the pot chip onto a player to pay it out.
