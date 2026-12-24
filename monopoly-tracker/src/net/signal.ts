@@ -5,6 +5,22 @@
 /** Set VITE_SIGNAL_URL to use your own server, for example ws://192.168.1.20:9000/peerjs */
 export const SIGNAL_URL: string = import.meta.env?.VITE_SIGNAL_URL || "wss://0.peerjs.com/peerjs";
 
+/**
+ * The public server hangs up on an OFFER or ANSWER that doesn't have PeerJS's own fields, so ours carry
+ * them too. The session description there is an empty stand-in. The real one is sealed in `payload.box`.
+ */
+export const withPeerFields = (type: "OFFER" | "ANSWER", payload: object) => ({
+  ...payload,
+  type: "data",
+  connectionId: CONNECTION_ID,
+  label: CONNECTION_ID,
+  reliable: true,
+  serialization: "json",
+  browser: "unknown",
+  sdp: { type: type.toLowerCase(), sdp: "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n" },
+});
+const CONNECTION_ID = "dc_game";
+
 const HEARTBEAT_MS = 5_000;
 const RETRY_MS = 3_000;
 
@@ -58,8 +74,8 @@ export class Signal {
     if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify(message));
   }
 
-  send(type: "OFFER" | "ANSWER", to: string, payload: unknown) {
-    this.raw({ type, dst: to, payload });
+  send(type: "OFFER" | "ANSWER", to: string, payload: object) {
+    this.raw({ type, dst: to, payload: withPeerFields(type, payload) });
   }
 
   close() {

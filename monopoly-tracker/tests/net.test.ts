@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { isLocalAddress, keepLocalCandidates } from "../src/net/localOnly.ts";
 import { joinHash, readJoinHash } from "../src/net/messages.ts";
 import { newId, newKey, open, seal } from "../src/net/seal.ts";
+import { withPeerFields } from "../src/net/signal.ts";
 
 test("which addresses count as local", () => {
   for (const a of ["192.168.1.20", "10.0.0.5", "172.16.0.1", "172.31.255.1", "169.254.3.4", "fe80::1", "fd12:3456::1", "1f4712db-ea17-4bcf-a596-105139dfd8bf.local"])
@@ -34,4 +35,12 @@ test("codes survive the trip through a link", () => {
   const code = { bankerId: newId(), seat: newId(8), key: newKey() };
   assert.deepEqual(readJoinHash(joinHash(code)), code);
   for (const bad of ["", "#join=", "#join=a.b.c", joinHash(code) + "x", "#phone"]) assert.equal(readJoinHash(bad), null);
+});
+
+test("handshakes carry the PeerJS fields the public server insists on", () => {
+  const offer = withPeerFields("OFFER", { seat: "abcd", box: "sealed" });
+  assert.deepEqual([offer.type, offer.sdp.type], ["data", "offer"]);
+  assert.ok(offer.connectionId && offer.sdp.sdp.startsWith("v=0"));
+  assert.deepEqual({ seat: "abcd", box: "sealed" }, { seat: (offer as { seat?: string }).seat, box: (offer as { box?: string }).box });
+  assert.equal(withPeerFields("ANSWER", { gone: true }).sdp.type, "answer");
 });
