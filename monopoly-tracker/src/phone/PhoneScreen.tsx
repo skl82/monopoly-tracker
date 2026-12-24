@@ -108,6 +108,10 @@ export default function PhoneScreen({
             {view.asked.map((r) => (
               <Waiting key={r.id} locked={locked} onCancel={() => send({ do: "cancel", requestId: r.id })}>Waiting for <b>{money(r.amount)}</b> from <b>{nameOf(r.payerId)}</b></Waiting>
             ))}
+            {view.lifts.map((l) => (
+              <Waiting key={l.id} locked={locked} onCancel={() => send({ do: "cancel", requestId: l.id })}>Asked the bank to lift <b>{l.property}</b></Waiting>
+            ))}
+
             <div className="grid grid-cols-[repeat(auto-fill,minmax(5.5rem,1fr))] gap-2.5" role="group" aria-label="Players">
               {others.map((p) => (
                 <button
@@ -224,6 +228,7 @@ function PropertySheet({ name, view, game, locked, send, onClose }: { name: stri
   const { me } = view;
   const level = levelOf(game, name);
   const mortgaged = isMortgaged(game, name);
+  const asked = view.lifts.some((l) => l.property === name);
   const cantBuild = buildProblem(game, me.id, name);
   const cantMortgage = mortgaged ? unmortgageProblem(game, me.id, name) : mortgageProblem(game, me.id, name);
   const why = [prop.kind === "color" && !mortgaged ? cantBuild : null, cantMortgage].filter((x, i, all) => x && all.indexOf(x) === i);
@@ -232,7 +237,7 @@ function PropertySheet({ name, view, game, locked, send, onClose }: { name: stri
     <Sheet
       title={name}
       color={bandColor(prop.color)}
-      note={mortgaged ? "Mortgaged, so no rent." : [holding, prop.kind === "utility" ? `Rent is ${rentFor(game, name, 1)} times the dice` : `Rent is ${money(rentFor(game, name))}`].filter(Boolean).join(". ") + "."}
+      note={mortgaged ? "Mortgaged, so no rent. The banker has to approve lifting it." : [holding, prop.kind === "utility" ? `Rent is ${rentFor(game, name, 1)} times the dice` : `Rent is ${money(rentFor(game, name))}`].filter(Boolean).join(". ") + "."}
       onClose={onClose}
     >
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -244,7 +249,15 @@ function PropertySheet({ name, view, game, locked, send, onClose }: { name: stri
           </>
         )}
         {mortgaged ? (
-          <Move label="Lift mortgage" price={`-${money(unmortgageCost(name))}`} off={locked || !!cantMortgage} onClick={() => send({ do: "unmortgage", property: name })} />
+          <Move
+            label={asked ? "Bank asked" : "Ask to lift"}
+            price={`-${money(unmortgageCost(name))}`}
+            off={locked || asked || !!cantMortgage}
+            onClick={() => {
+              send({ do: "unmortgage", property: name });
+              onClose();
+            }}
+          />
         ) : (
           <Move label="Mortgage" price={`+${money(mortgageValue(name))}`} off={locked || !!cantMortgage} onClick={() => send({ do: "mortgage", property: name })} />
         )}

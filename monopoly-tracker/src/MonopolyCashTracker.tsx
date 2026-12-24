@@ -2,10 +2,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { db, type SavedGame } from "./db";
 import * as rules from "./game/rules.ts";
 import { COLORS, PROPERTIES, getProperty, ownsFullSet, type ColorKey, type Outcome, type Player, type Txn } from "./game/rules.ts";
-import { act, viewFor, withoutPlayer, type PhoneAction, type RentRequest, type Table, type TableOutcome } from "./game/table.ts";
+import { act, answerLift, viewFor, withoutPlayer, type LiftRequest, type PhoneAction, type RentRequest, type Table, type TableOutcome } from "./game/table.ts";
 import DeviceToggle from "./phone/DeviceToggle";
 import PhonesPanel from "./phone/PhonesPanel";
-import RentRequests from "./phone/RentRequests";
+import Requests from "./phone/Requests";
 import { usePhones } from "./phone/usePhones";
 import type { JSX } from "react";
 
@@ -88,6 +88,8 @@ export default function MonopolyCashTracker() {
 
   // Rent that players have asked for from their phones and nobody has answered yet
   const [requests, setRequests] = useState<RentRequest[]>([]);
+  // Mortgages that players have asked the bank to lift
+  const [lifts, setLifts] = useState<LiftRequest[]>([]);
   const [phonesOpen, setPhonesOpen] = useState(false);
 
   const denominations = [1, 5, 10, 20, 50, 100, 500];
@@ -213,10 +215,10 @@ export default function MonopolyCashTracker() {
   // ===== Shared rules =====
   // The rules in game/rules.ts take the whole game and return the next one. The ref holds the
   // newest game, so two phone messages that land before a re-render don't work from the same copy.
-  const tableRef = useRef<Table>({ game: { players: [], levels: {}, mortgages: {}, evenBuildEnforced: true }, requests: [] });
+  const tableRef = useRef<Table>({ game: { players: [], levels: {}, mortgages: {}, evenBuildEnforced: true }, requests: [], lifts: [] });
   useLayoutEffect(() => {
-    tableRef.current = { game: { players, levels, mortgages, evenBuildEnforced }, requests };
-  }, [players, levels, mortgages, evenBuildEnforced, requests]);
+    tableRef.current = { game: { players, levels, mortgages, evenBuildEnforced }, requests, lifts };
+  }, [players, levels, mortgages, evenBuildEnforced, requests, lifts]);
 
   const commit = useCallback((table: Table, txns: Txn[]) => {
     tableRef.current = table;
@@ -224,6 +226,7 @@ export default function MonopolyCashTracker() {
     setLevels(table.game.levels);
     setMortgages(table.game.mortgages);
     setRequests(table.requests);
+    setLifts(table.lifts);
     if (txns.length === 0) return;
     setHistory((h) => [...[...txns].reverse(), ...h]);
     setRedoStack([]);
@@ -232,7 +235,7 @@ export default function MonopolyCashTracker() {
   /** For the banker's own buttons: apply the move, or say why not. */
   const apply = (outcome: Outcome) => {
     if (!outcome.ok) return alert(outcome.reason);
-    commit({ game: outcome.game, requests: tableRef.current.requests }, outcome.txns);
+    commit({ ...tableRef.current, game: outcome.game }, outcome.txns);
   };
 
   // ===== Phones =====
@@ -244,7 +247,10 @@ export default function MonopolyCashTracker() {
 
   /** Runs a player's action, whether it came from their phone or the banker pressed it for them. */
   const runAs = (playerId: string, action: PhoneAction): TableOutcome => {
-    const outcome = act(tableRef.current, playerId, action);
+    return settle(act(tableRef.current, playerId, action));
+  };
+
+  const settle = (outcome: TableOutcome): TableOutcome => {
     if (outcome.ok) {
       commit(outcome.table, outcome.txns);
       outcome.notes.forEach((note) => phones.notify(note.playerId, note.text));
@@ -255,7 +261,7 @@ export default function MonopolyCashTracker() {
   const { refresh: refreshPhones } = phones;
   useEffect(() => {
     refreshPhones();
-  }, [refreshPhones, players, levels, mortgages, evenBuildEnforced, requests]);
+  }, [refreshPhones, players, levels, mortgages, evenBuildEnforced, requests, lifts]);
 
   const addPlayer = (name: string) => {
     if (!name.trim()) return;
@@ -292,6 +298,7 @@ export default function MonopolyCashTracker() {
     setMortgages({});
     setCenterPot(0);
     setRequests([]);
+    setLifts([]);
     phones.setOn(false);
     pushHistory({ id: crypto.randomUUID(), ts: Date.now(), kind: "reset", note: "New game" });
   };
@@ -393,6 +400,7 @@ export default function MonopolyCashTracker() {
       setEvenBuildEnforced(data.evenBuildEnforced ?? true);
       setCenterPot(data.centerPot ?? 0);
       setRequests([]);
+    setLifts([]);
     } catch (e) {
       console.error("Load failed", e);
       alert("Could not load saved game.");
@@ -474,7 +482,7 @@ export default function MonopolyCashTracker() {
       if (!confirmBankrupt(payerId, owner.id, amount)) return;
       const gone = rules.goBankrupt(game(), payerId, owner.id, amount);
       if (!gone.ok) return alert(gone.reason);
-      return commit({ game: gone.game, requests: withoutPlayer(tableRef.current.requests, payerId) }, gone.txns);
+      return commit({ ...tableRef.current, game: gone.game, requests: withoutPlayer(tableRef.current.requests, payerId) }, gone.txns);
     }
     apply(rules.payPlayer(game(), payerId, owner.id, amount, `Rent for ${prop.name}`));
   };
@@ -1029,11 +1037,14 @@ export default function MonopolyCashTracker() {
         </header>
         {phonesOpen && phones.on && <PhonesPanel players={inGame} phones={phones} onClose={() => setPhonesOpen(false)} />}
 
-        <RentRequests
-          requests={requests}
-          table={{ game: { players, levels, mortgages, evenBuildEnforced }, requests }}
+        <Requests
+          table={{ game: { players, levels, mortgages, evenBuildEnforced }, requests, lifts }}
           onPay={(r) => {
             const outcome = runAs(r.payerId, { do: "pay", requestId: r.id });
+            if (!outcome.ok) alert(outcome.reason);
+          }}
+          onLift={(l, approve) => {
+            const outcome = settle(answerLift(tableRef.current, l.id, approve));
             if (!outcome.ok) alert(outcome.reason);
           }}
           onDismiss={(r) => runAs(r.payerId, { do: "refuse", requestId: r.id })}

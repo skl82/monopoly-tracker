@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { GameState } from "../src/game/rules.ts";
-import { act, parseAction, viewFor, type PhoneAction, type Table } from "../src/game/table.ts";
+import { act, answerLift, openLifts, parseAction, viewFor, type PhoneAction, type Table } from "../src/game/table.ts";
 
 const start = (): Table => ({
   requests: [],
+  lifts: [],
   game: {
     players: [
       { id: "ana", name: "Ana", cash: 500, properties: ["Boardwalk", "Water Works", "Short Line"] },
@@ -101,4 +102,33 @@ test("a phone sees its own numbers and only names for everyone else", () => {
   assert.deepEqual([cal.owe, cal.asked, cal.mortgages], [[], [], {}]);
   assert.equal(viewFor(t, "ben")!.owe.length, 1);
   assert.equal(viewFor(t, "nobody"), null);
+});
+
+test("lifting a mortgage from a phone waits for the banker", () => {
+  const asked = run(start(), "ana", { do: "unmortgage", property: "Short Line" });
+  const [lift] = asked.table.lifts;
+  assert.deepEqual([asked.table.game, asked.txns.length], [start().game, 0], "asking changes nothing");
+  assert.equal(viewFor(asked.table, "ana")!.lifts.length, 1);
+  assert.equal(viewFor(asked.table, "ben")!.lifts.length, 0);
+  assert.match(refused(asked.table, "ana", { do: "unmortgage", property: "Short Line" }), /already asked/);
+  refused(asked.table, "ben", { do: "cancel", requestId: lift.id });
+  assert.equal(run(asked.table, "ana", { do: "cancel", requestId: lift.id }).table.lifts.length, 0);
+
+  const yes = answerLift(asked.table, lift.id, true);
+  assert.ok(yes.ok);
+  assert.deepEqual([yes.table.game.players[0].cash, yes.table.game.mortgages["Short Line"], yes.table.lifts.length], [390, false, 0]);
+  assert.equal(answerLift(yes.table, lift.id, true).ok, false, "only once");
+
+  const declined = answerLift(asked.table, lift.id, false);
+  assert.ok(declined.ok);
+  assert.deepEqual([declined.table.game, declined.table.lifts.length, declined.notes[0].playerId], [start().game, 0, "ana"]);
+});
+
+test("a request to lift a mortgage can't be approved without the cash, and goes when the property does", () => {
+  const { table } = run(start(), "ana", { do: "unmortgage", property: "Short Line" });
+  const poor = { ...table, game: { ...table.game, players: table.game.players.map((p) => ({ ...p, cash: 5 })) } };
+  assert.equal(answerLift(poor, table.lifts[0].id, true).ok, false);
+  assert.equal(openLifts({ ...table, game: { ...table.game, mortgages: {} } }).length, 0);
+  const sold = { ...table, game: { ...table.game, players: table.game.players.map((p) => ({ ...p, properties: [] })) } };
+  assert.equal(openLifts(sold).length, 0);
 });

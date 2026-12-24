@@ -17,6 +17,8 @@ import {
   rentFor,
   sell,
   unmortgage,
+  unmortgageCost,
+  unmortgageProblem,
   type ColorKey,
   type GameState,
   type Outcome,
@@ -37,7 +39,10 @@ export type RentRequest = {
   amount: number;
 };
 
-export type Table = { game: GameState; requests: RentRequest[] };
+/** A player asking the bank to lift a mortgage. The banker decides. */
+export type LiftRequest = { id: string; playerId: string; property: string };
+
+export type Table = { game: GameState; requests: RentRequest[]; lifts: LiftRequest[] };
 
 export type PhoneAction =
   | { do: "rent"; payerId: string; property: string; dice?: number }
@@ -78,16 +83,17 @@ export function parseAction(raw: unknown): PhoneAction | null {
   }
 }
 
+const no = (reason: string): TableOutcome => ({ ok: false, reason });
+
 /** Runs one action as `playerId`. */
 export function act(table: Table, playerId: string, action: PhoneAction): TableOutcome {
-  const { game, requests } = table;
-  const no = (reason: string): TableOutcome => ({ ok: false, reason });
+  const { game, requests, lifts } = table;
   const me = playerById(game, playerId);
   if (!me) return no("You're not in this game any more.");
   if (me.out) return no("You're out of the game.");
 
   const move = (outcome: Outcome): TableOutcome =>
-    outcome.ok ? { ok: true, table: { game: outcome.game, requests }, txns: outcome.txns, notes: [] } : outcome;
+    outcome.ok ? { ok: true, table: { ...table, game: outcome.game }, txns: outcome.txns, notes: [] } : outcome;
 
   switch (action.do) {
     case "build":
@@ -96,8 +102,14 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
       return move(sell(game, playerId, action.property));
     case "mortgage":
       return move(mortgage(game, playerId, action.property));
-    case "unmortgage":
-      return move(unmortgage(game, playerId, action.property));
+    case "unmortgage": {
+      // Phones only ask. Nothing changes until the banker approves it with answerLift.
+      const problem = unmortgageProblem(game, playerId, action.property);
+      if (problem) return no(problem);
+      if (openLifts(table).some((l) => l.property === action.property)) return no(`You've already asked the bank about ${action.property}.`);
+      const lift: LiftRequest = { id: crypto.randomUUID(), playerId, property: action.property };
+      return { ok: true, table: { ...table, lifts: [...openLifts(table), lift] }, txns: [], notes: [] };
+    }
     case "buildSet":
       return move(buildAcrossSet(game, playerId, action.color));
 
@@ -123,13 +135,15 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
         dice,
         amount: rentFor(game, prop.name, dice),
       };
-      return { ok: true, table: { game, requests: [...requests, request] }, txns: [], notes: [] };
+      return { ok: true, table: { ...table, requests: [...requests, request] }, txns: [], notes: [] };
     }
 
     case "cancel": {
+      if (lifts.some((l) => l.id === action.requestId && l.playerId === playerId))
+        return { ok: true, table: { ...table, lifts: lifts.filter((l) => l.id !== action.requestId) }, txns: [], notes: [] };
       const request = requests.find((r) => r.id === action.requestId && r.ownerId === playerId);
       if (!request) return no("That request is already settled.");
-      return { ok: true, table: { game, requests: requests.filter((r) => r !== request) }, txns: [], notes: [] };
+      return { ok: true, table: { ...table, requests: requests.filter((r) => r !== request) }, txns: [], notes: [] };
     }
 
     case "pay":
@@ -143,7 +157,7 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
       if (action.do === "refuse")
         return {
           ok: true,
-          table: { game, requests: rest },
+          table: { ...table, requests: rest },
           txns: [],
           notes: [{ playerId: ownerId, text: `${me.name} says that's not right: ${money(amount)} for ${property}.` }],
         };
@@ -152,7 +166,7 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
         if (!paid.ok) return paid;
         return {
           ok: true,
-          table: { game: paid.game, requests: rest },
+          table: { ...table, game: paid.game, requests: rest },
           txns: paid.txns,
           notes: [{ playerId: ownerId, text: `${me.name} paid you ${money(amount)} for ${property}.` }],
         };
@@ -161,12 +175,33 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
       if (!gone.ok) return gone;
       return {
         ok: true,
-        table: { game: gone.game, requests: withoutPlayer(rest, playerId) },
+        table: { ...table, game: gone.game, requests: withoutPlayer(rest, playerId) },
         txns: gone.txns,
         notes: [{ playerId: ownerId, text: `${me.name} is out. Their cash and properties are yours.` }],
       };
     }
   }
+}
+
+/** Requests that still make sense. One goes away by itself if the mortgage is lifted some other way or the property changes hands. */
+export const openLifts = ({ game, lifts }: Table) =>
+  lifts.filter((l) => ownerOf(game, l.property)?.id === l.playerId && isMortgaged(game, l.property));
+
+/** The banker's answer to a request to lift a mortgage. */
+export function answerLift(table: Table, id: string, approve: boolean): TableOutcome {
+  const lift = openLifts(table).find((l) => l.id === id);
+  if (!lift) return no("That request is already settled.");
+  const { playerId, property } = lift;
+  const lifts = table.lifts.filter((l) => l.id !== id);
+  if (!approve) return { ok: true, table: { ...table, lifts }, txns: [], notes: [{ playerId, text: `The banker said no to lifting the mortgage on ${property}.` }] };
+  const lifted = unmortgage(table.game, playerId, property);
+  if (!lifted.ok) return lifted;
+  return {
+    ok: true,
+    table: { ...table, game: lifted.game, lifts },
+    txns: lifted.txns,
+    notes: [{ playerId, text: `The mortgage on ${property} is lifted. You paid the bank ${money(unmortgageCost(property))}.` }],
+  };
 }
 
 /** Drops requests to or from a player who has left the game. */
@@ -182,6 +217,7 @@ export type PhoneView = {
   evenBuildEnforced: boolean;
   owe: RentRequest[];
   asked: RentRequest[];
+  lifts: LiftRequest[];
 };
 
 export function viewFor(table: Table, playerId: string): PhoneView | null {
@@ -197,6 +233,7 @@ export function viewFor(table: Table, playerId: string): PhoneView | null {
     evenBuildEnforced: game.evenBuildEnforced,
     owe: requests.filter((r) => r.payerId === playerId),
     asked: requests.filter((r) => r.ownerId === playerId),
+    lifts: openLifts(table).filter((l) => l.playerId === playerId),
   };
 }
 
