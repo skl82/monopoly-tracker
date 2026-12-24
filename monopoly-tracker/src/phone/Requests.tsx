@@ -1,4 +1,4 @@
-import { levelOf, money, mostTheyCanRaise, playerById, setNames, unmortgageCost } from "../game/rules.ts";
+import { levelOf, money, mostTheyCanRaise, playerById, setNames, totalHouses, unmortgageCost } from "../game/rules.ts";
 import { housesPrice, housesText, openBank, tryBank, type BankRequest, type RentRequest, type Table } from "../game/table.ts";
 
 /**
@@ -35,7 +35,7 @@ export default function Requests({
                 {b.kind === "lift" ? (
                   <>lift the mortgage on {b.property} for {money(unmortgageCost(b.property))}.</>
                 ) : (
-                  <>{b.count > 0 ? "buy" : "sell"} <b>{housesText(b.color, b.count)}</b> for {money(housesPrice(b.color, b.count))}.</>
+                  <>{totalHouses(b.changes) > 0 ? "buy" : "sell"} <b>{housesText(b.color, totalHouses(b.changes))}</b> for {money(housesPrice(b.color, totalHouses(b.changes)))}.</>
                 )}
                 {!after.ok && ` ${after.reason}`}
                 {after.ok && b.kind === "houses" && (

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { planHouses, type GameState, type Txn } from "../src/game/rules.ts";
+import { planHouses, spreadHouses, type GameState, type Txn } from "../src/game/rules.ts";
 import { act, answerBank, historyFor, openBank, parseAction, viewFor, type PhoneAction, type Table } from "../src/game/table.ts";
 
 const start = (): Table => ({
@@ -91,7 +91,7 @@ test("a player who can't cover it goes out, and their requests go with them", ()
 
 test("amounts and identities a phone makes up are ignored", () => {
   assert.deepEqual(parseAction({ do: "rent", payerId: "ben", property: "Boardwalk", amount: 9999, ownerId: "cal" }), { do: "rent", payerId: "ben", property: "Boardwalk" });
-  for (const bad of [null, 1, "pay", [], {}, { do: "give" }, { do: "pay" }, { do: "mortgage", property: 3 }, { do: "build", property: "Boardwalk" }, { do: "sell", property: "Boardwalk" }, { do: "houses", color: "constructor", count: 1 }, { do: "houses", color: "brown", count: "2" }, { do: "mortgage", property: "x".repeat(200) }, { do: "rent", payerId: "a", property: "b", dice: "7" }])
+  for (const bad of [null, 1, "pay", [], {}, { do: "give" }, { do: "pay" }, { do: "mortgage", property: 3 }, { do: "build", property: "Boardwalk" }, { do: "sell", property: "Boardwalk" }, { do: "houses", color: "constructor", changes: {} }, { do: "houses", color: "brown", changes: { "Baltic Avenue": "2" } }, { do: "houses", color: "brown", count: 2 }, { do: "mortgage", property: "x".repeat(200) }, { do: "rent", payerId: "a", property: "b", dice: "7" }])
     assert.equal(parseAction(bad), null);
 });
 
@@ -159,7 +159,7 @@ test("a player's history has only their own money, told from their side", () => 
 test("houses are bought and sold through the banker, spread evenly", () => {
   const t = start();
   t.game.players[1] = { ...t.game.players[1], cash: 300, properties: ["Oriental Avenue", "Vermont Avenue", "Connecticut Avenue"] };
-  const blue = (count: number): PhoneAction => ({ do: "houses", color: "light-blue", count });
+  const blue = (count: number, now = t): PhoneAction => ({ do: "houses", color: "light-blue", changes: spreadHouses(now.game, "light-blue", count) });
   const levels = (table: Table) => ["Oriental Avenue", "Vermont Avenue", "Connecticut Avenue"].map((n) => table.game.levels[n] ?? 0);
   const answer = (table: Table, yes: boolean) => {
     const o = answerBank(table, table.bank[0].id, yes);
@@ -177,19 +177,19 @@ test("houses are bought and sold through the banker, spread evenly", () => {
   assert.deepEqual([levels(built.table), built.table.game.players[1].cash, built.table.bank.length], [[1, 1, 2], 100, 0]);
   assert.match(built.notes[0].text, /bought 4 Light Blue houses for \$200/);
 
-  const sold = answer(run(built.table, "ben", blue(-3)).table, true);
+  const sold = answer(run(built.table, "ben", blue(-3, built.table)).table, true);
   assert.deepEqual([levels(sold.table), sold.table.game.players[1].cash], [[0, 0, 1], 175]);
 });
 
 test("house requests that can't work are refused", () => {
   const t = start();
   t.game.players[1] = { ...t.game.players[1], cash: 100, properties: ["Mediterranean Avenue", "Baltic Avenue"] };
-  const brown = (count: number): PhoneAction => ({ do: "houses", color: "brown", count });
-  for (const count of [0, 1.5, NaN, Infinity, 1e9]) refused(t, "ben", brown(count));
+  const brown = (count: number): PhoneAction => ({ do: "houses", color: "brown", changes: { "Mediterranean Avenue": Math.trunc(count / 2), "Baltic Avenue": count - Math.trunc(count / 2) } });
+  for (const count of [0, 1.5, NaN, Infinity, -Infinity, 1e9]) refused(t, "ben", brown(count));
   assert.match(refused(t, "ben", brown(3)), /costs \$150 and Ben has \$100/);
   assert.match(refused(t, "ben", brown(-1)), /aren't that many/);
-  assert.match(refused(t, "ana", { do: "houses", color: "dark-blue", count: 1 }), /full Dark Blue set/);
-  refused(t, "ana", { do: "houses", color: "railroad", count: 1 });
+  assert.match(refused(t, "ana", { do: "houses", color: "dark-blue", changes: { Boardwalk: 1 } }), /full Dark Blue set/);
+  refused(t, "ana", { do: "houses", color: "railroad", changes: { "Short Line": 1 } });
   assert.match(refused({ ...t, game: { ...t.game, levels: { "Mediterranean Avenue": 5, "Baltic Avenue": 4 } } }, "ben", brown(2)), /room/);
   assert.match(refused({ ...t, game: { ...t.game, mortgages: { "Baltic Avenue": true } } }, "ben", brown(1)), /Unmortgage/);
 
@@ -203,17 +203,46 @@ test("house requests that can't work are refused", () => {
 test("the phone's house preview works without crypto.randomUUID, and matches what the bank does", () => {
   const t = start();
   t.game.players[0] = { ...t.game.players[0], cash: 3000, properties: ["Park Place", "Boardwalk"] };
-  const asked = run(t, "ana", { do: "houses", color: "dark-blue", count: 3 }).table;
+  const asked = run(t, "ana", { do: "houses", color: "dark-blue", changes: spreadHouses(t.game, "dark-blue", 3) }).table;
   const done = answerBank(asked, asked.bank[0].id, true);
   assert.ok(done.ok);
   const real = crypto.randomUUID;
   // Phones on a plain http page don't have it.
   Object.defineProperty(crypto, "randomUUID", { value: undefined, configurable: true, writable: true });
   try {
-    const plan = planHouses(t.game, "ana", "dark-blue", 3);
+    const plan = planHouses(t.game, "ana", "dark-blue", spreadHouses(t.game, "dark-blue", 3));
     assert.ok(plan.ok);
     assert.deepEqual(plan.levels, done.table.game.levels);
   } finally {
     Object.defineProperty(crypto, "randomUUID", { value: real, configurable: true, writable: true });
   }
+});
+
+test("the banker's even-build switch decides whether houses can go anywhere", () => {
+  const t = start();
+  t.game.players[0] = { ...t.game.players[0], cash: 3000, properties: ["Park Place", "Boardwalk"] };
+  const put = (changes: Record<string, number>): PhoneAction => ({ do: "houses", color: "dark-blue", changes });
+  const withEven = (table: Table, on: boolean): Table => ({ ...table, game: { ...table.game, evenBuildEnforced: on } });
+  const off = withEven(t, false);
+
+  assert.match(refused(t, "ana", put({ Boardwalk: 2 })), /Even building is on/);
+  run(t, "ana", put({ Boardwalk: 2, "Park Place": 1 }));
+
+  const asked = run(off, "ana", put({ Boardwalk: 3 })).table;
+  const switchedOn = answerBank(withEven(asked, true), asked.bank[0].id, true);
+  assert.match(switchedOn.ok ? "" : switchedOn.reason, /Even building is on/, "the switch counts when the banker answers too");
+  const done = answerBank(asked, asked.bank[0].id, true);
+  assert.ok(done.ok);
+  assert.deepEqual([done.table.game.levels, done.table.game.players[0].cash], [{ Boardwalk: 3 }, 2400]);
+
+  assert.match(refused(done.table, "ana", put({ Boardwalk: -1, "Park Place": 1 })), /not both/);
+  assert.match(refused(done.table, "ana", put({ Boardwalk: 3 })), /room/);
+  assert.match(refused(done.table, "ana", put({ "Park Place": -1 })), /aren't that many/);
+  refused(done.table, "ana", put({ "Baltic Avenue": 1 }));
+  // Uneven from before the switch went on: selling has to start from the top.
+  const lopsided = run(done.table, "ana", put({ "Park Place": 1 })).table;
+  const uneven = answerBank(lopsided, lopsided.bank[0].id, true);
+  assert.ok(uneven.ok);
+  assert.match(refused(withEven(uneven.table, true), "ana", put({ "Park Place": -1 })), /sold evenly/);
+  run(withEven(uneven.table, true), "ana", put({ Boardwalk: -1 }));
 });

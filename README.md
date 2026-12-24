@@ -40,7 +40,7 @@ The top bar has a switch: the laptop icon is **Laptop only** (how every session 
 - **Who can do what:** each code belongs to one player. Phones only send requests. The banker's browser checks who sent it and works out the amount itself.
 - **What's kept:** nothing. Codes live in the banker's tab and are gone when it closes, refreshes, starts a new game or goes back to Laptop only. A phone that reloads scans again. The banker's autosave and named saves work as before and hold no codes.
 - **History:** tapping the balance shows a player their own transactions. The banker's History has everyone's.
-- **Houses and lifting a mortgage** are requests. They show up on the banker's screen to approve or decline. A full color set is one card on the phone: tap its header to ask for any number of houses, or a property to see its rents.
+- **Houses and lifting a mortgage** are requests. They show up on the banker's screen to approve or decline. A full color set is one card on the phone: tap its header to ask for houses, or a property to see its rents. The even-build switch under Game Rules applies to phones too: with it off, players pick which property each house goes on.
 - **Trades** go through the banker.
 
 To try it from your computer, run `npm run dev:phones` and open the `localhost` address it prints. The codes then point phones at your computer over the Wi-Fi.

@@ -15,10 +15,12 @@ import {
   payPlayer,
   playerById,
   rentFor,
+  totalHouses,
   unmortgage,
   unmortgageCost,
   type ColorKey,
   type GameState,
+  type HouseChanges,
   type Outcome,
   type Player,
   type Txn,
@@ -40,8 +42,8 @@ export type RentRequest = {
 /** Something a player asks the bank for. The banker decides, and nothing changes until then. */
 export type BankRequest = { id: string; playerId: string } & (
   | { kind: "lift"; property: string }
-  /** Above 0 buys that many houses for the set, below 0 sells them back. */
-  | { kind: "houses"; color: ColorKey; count: number }
+  /** Houses to buy (above 0) or sell back (below 0), by property. */
+  | { kind: "houses"; color: ColorKey; changes: HouseChanges }
 );
 
 export type Table = { game: GameState; requests: RentRequest[]; bank: BankRequest[] };
@@ -50,7 +52,7 @@ export type PhoneAction =
   | { do: "rent"; payerId: string; property: string; dice?: number }
   | { do: "pay" | "refuse" | "cancel" | "bust"; requestId: string }
   | { do: "mortgage" | "unmortgage"; property: string }
-  | { do: "houses"; color: ColorKey; count: number };
+  | { do: "houses"; color: ColorKey; changes: HouseChanges };
 
 export type Note = { playerId: string; text: string };
 export type TableOutcome = { ok: true; table: Table; txns: Txn[]; notes: Note[] } | { ok: false; reason: string };
@@ -76,8 +78,12 @@ export function parseAction(raw: unknown): PhoneAction | null {
     case "mortgage":
     case "unmortgage":
       return isText(a.property) ? { do: a.do, property: a.property } : null;
-    case "houses":
-      return isText(a.color) && Object.hasOwn(COLORS, a.color) && typeof a.count === "number" ? { do: "houses", color: a.color as ColorKey, count: a.count } : null;
+    case "houses": {
+      if (!isText(a.color) || !Object.hasOwn(COLORS, a.color) || typeof a.changes !== "object" || a.changes === null) return null;
+      const changes = Object.entries(a.changes);
+      if (changes.length > 3 || changes.some(([name, n]) => !isText(name) || typeof n !== "number")) return null;
+      return { do: "houses", color: a.color as ColorKey, changes: Object.fromEntries(changes) as HouseChanges };
+    }
     default:
       return null;
   }
@@ -112,7 +118,7 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
     case "unmortgage":
       return ask({ id: crypto.randomUUID(), playerId, kind: "lift", property: action.property }, action.property);
     case "houses":
-      return ask({ id: crypto.randomUUID(), playerId, kind: "houses", color: action.color, count: action.count }, `${COLORS[action.color].label} houses`);
+      return ask({ id: crypto.randomUUID(), playerId, kind: "houses", color: action.color, changes: action.changes }, `${COLORS[action.color].label} houses`);
 
     case "rent": {
       const prop = getProperty(action.property);
@@ -194,7 +200,7 @@ export const openBank = ({ game, bank }: Table) =>
 
 /** What approving would do right now, or why it can't be done. */
 export const tryBank = (game: GameState, b: BankRequest): Outcome =>
-  b.kind === "lift" ? unmortgage(game, b.playerId, b.property) : changeHouses(game, b.playerId, b.color, b.count);
+  b.kind === "lift" ? unmortgage(game, b.playerId, b.property) : changeHouses(game, b.playerId, b.color, b.changes);
 
 /** For example "3 Light Blue houses". */
 export const housesText = (color: ColorKey, count: number) => `${Math.abs(count)} ${COLORS[color].label} ${Math.abs(count) === 1 ? "house" : "houses"}`;
@@ -208,10 +214,11 @@ export function answerBank(table: Table, id: string, approve: boolean): TableOut
   const request = openBank(table).find((b) => b.id === id);
   if (!request) return no("That request is already settled.");
   const { playerId } = request;
+  const count = request.kind === "houses" ? totalHouses(request.changes) : 0;
   const bank = table.bank.filter((b) => b.id !== id);
   const note = (text: string): Note[] => [{ playerId, text }];
   if (!approve) {
-    const what = request.kind === "lift" ? `lifting the mortgage on ${request.property}` : `${request.count > 0 ? "buying" : "selling"} ${housesText(request.color, request.count)}`;
+    const what = request.kind === "lift" ? `lifting the mortgage on ${request.property}` : `${count > 0 ? "buying" : "selling"} ${housesText(request.color, count)}`;
     return { ok: true, table: { ...table, bank }, txns: [], notes: note(`The banker said no to ${what}.`) };
   }
   const done = tryBank(table.game, request);
@@ -219,7 +226,7 @@ export function answerBank(table: Table, id: string, approve: boolean): TableOut
   const said =
     request.kind === "lift"
       ? `The mortgage on ${request.property} is lifted. You paid the bank ${money(unmortgageCost(request.property))}.`
-      : `You ${request.count > 0 ? "bought" : "sold"} ${housesText(request.color, request.count)} for ${money(housesPrice(request.color, request.count))}.`;
+      : `You ${count > 0 ? "bought" : "sold"} ${housesText(request.color, count)} for ${money(housesPrice(request.color, count))}.`;
   return { ok: true, table: { ...table, game: done.game, bank }, txns: done.txns, notes: note(said) };
 }
 

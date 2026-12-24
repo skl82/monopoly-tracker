@@ -12,10 +12,13 @@ import {
   planHouses,
   rentFor,
   setNames,
+  spreadHouses,
+  totalHouses,
   unmortgageCost,
   unmortgageProblem,
   type ColorKey,
   type GameState,
+  type HouseChanges,
 } from "../game/rules.ts";
 import { gameFromView, housesPrice, housesText, type PhoneAction, type PhoneView, type RentRequest } from "../game/table.ts";
 import type { PhoneStatus } from "../net/phoneLink.ts";
@@ -114,7 +117,7 @@ export default function PhoneScreen({
             ))}
             {view.bank.map((b) => (
               <Waiting key={b.id} locked={locked} onCancel={() => send({ do: "cancel", requestId: b.id })}>
-                Asked the bank to {b.kind === "lift" ? <>lift <b>{b.property}</b></> : <>{b.count > 0 ? "sell you" : "buy back"} <b>{housesText(b.color, b.count)}</b></>}
+                Asked the bank to {b.kind === "lift" ? <>lift <b>{b.property}</b></> : <>{totalHouses(b.changes) > 0 ? "sell you" : "buy back"} <b>{housesText(b.color, totalHouses(b.changes))}</b></>}
               </Waiting>
             ))}
 
@@ -348,17 +351,36 @@ function PropertySheet({ name, view, game, locked, send, onHouses, onClose }: { 
   );
 }
 
-/** One stepper for both directions: up buys, down sells. The set above it shows where the houses would be. */
+/**
+ * Up buys, down sells, and the set shows where the houses would be. With even building on there's one
+ * stepper and the houses spread themselves. With it off, every property gets its own.
+ */
 function HousesSheet({ color, view, game, locked, send, onClose }: { color: ColorKey; view: PhoneView; game: GameState; locked: boolean; send: Send; onClose: () => void }) {
-  const [count, setCount] = useState(0);
+  const [picked, setPicked] = useState<HouseChanges>({});
   const { me } = view;
-  const result = (n: number) => (n === 0 ? { ok: true as const, levels: game.levels } : planHouses(game, me.id, color, n));
-  const after = result(count);
-  const more = result(count + 1);
-  const fewer = result(count - 1);
-  const asked = view.bank.some((b) => b.kind === "houses" && b.color === color);
+  const even = view.evenBuildEnforced;
+  const names = setNames(color);
+  const count = totalHouses(picked);
+  // Spread again from the total, in case the banker switched even building on while this was open.
+  const changes = even ? spreadHouses(game, color, count) : picked;
+  const plan = (c: HouseChanges) => (Object.values(c).every((n) => n === 0) ? { ok: true as const, levels: game.levels } : planHouses(game, me.id, color, c));
+  const after = plan(changes);
   const shown = after.ok ? { ...game, levels: after.levels } : game;
-  const step = "h-14 w-14 shrink-0 rounded-2xl bg-white/10 text-2xl font-bold disabled:opacity-30";
+  const asked = view.bank.some((b) => b.kind === "houses" && b.color === color);
+  /** One house more or less, on the whole set or on one property. */
+  const step = (by: 1 | -1, name?: string) => (name ? { ...changes, [name]: (changes[name] ?? 0) + by } : spreadHouses(game, color, count + by));
+  const more = (even ? [undefined] : names).map((name) => plan(step(1, name)));
+  const stuck = more.every((m) => !m.ok) ? more.find((m) => !m.ok) : undefined;
+  const stepper = (by: 1 | -1, size: string, name?: string) => (
+    <button
+      className={`${size} rounded-2xl bg-white/10 text-2xl font-bold leading-none disabled:opacity-30`}
+      aria-label={`One ${by > 0 ? "more" : "less"}${name ? ` on ${name}` : ""}`}
+      disabled={asked || !plan(step(by, name)).ok}
+      onClick={() => setPicked(step(by, name))}
+    >
+      {by > 0 ? "+" : "−"}
+    </button>
+  );
   return (
     <Sheet
       title={`${COLORS[color].label} houses`}
@@ -366,34 +388,44 @@ function HousesSheet({ color, view, game, locked, send, onClose }: { color: Colo
       note={`Buy for ${money(housesPrice(color, 1))}, sell for ${money(housesPrice(color, -1))}. The banker approves it.`}
       onClose={onClose}
     >
-      <div className="mb-3 grid gap-2" style={{ gridTemplateColumns: `repeat(${setNames(color).length}, minmax(0, 1fr))` }}>
-        {setNames(color).map((n) => {
+      <div className="mb-3 grid gap-2" style={{ gridTemplateColumns: `repeat(${names.length}, minmax(0, 1fr))` }}>
+        {names.map((n) => {
           const level = levelOf(shown, n);
           return (
-            <div key={n} className={`rounded-xl px-2.5 py-2 ${level !== levelOf(game, n) ? "bg-white/15" : "bg-white/5"}`}>
+            <div key={n} className={`rounded-xl px-2 py-2 ${level !== levelOf(game, n) ? "bg-white/15" : "bg-white/5"}`}>
               <p className="truncate text-xs font-semibold">{n}</p>
               <p className="flex h-5 items-center">{level === 0 ? <span className="text-xs text-white/60">No houses</span> : <Pips level={level} />}</p>
               <p className="text-xs text-white/60">Rent {money(rentFor(shown, n))}</p>
+              {!even && (
+                <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+                  {stepper(-1, "h-11", n)}
+                  {stepper(1, "h-11", n)}
+                </div>
+              )}
             </div>
           );
         })}
       </div>
       <div className="flex items-center gap-2">
-        <button className={step} aria-label="One less" disabled={asked || !fewer.ok} onClick={() => setCount(count - 1)}>−</button>
-        <span className="w-10 text-center text-2xl font-bold tabular-nums" aria-live="polite">{count > 0 ? `+${count}` : count}</span>
-        <button className={step} aria-label="One more" disabled={asked || !more.ok} onClick={() => setCount(count + 1)}>+</button>
+        {even && (
+          <>
+            {stepper(-1, "h-14 w-14 shrink-0")}
+            <span className="w-10 text-center text-2xl font-bold tabular-nums" aria-live="polite">{count > 0 ? `+${count}` : count}</span>
+            {stepper(1, "h-14 w-14 shrink-0")}
+          </>
+        )}
         <button
           className="h-14 min-w-0 flex-1 rounded-2xl bg-[#0a84ff] px-2 text-sm font-bold leading-tight disabled:bg-white/10 disabled:text-white/50 sm:text-base"
           disabled={locked || asked || count === 0 || !after.ok}
           onClick={() => {
-            send({ do: "houses", color, count });
+            send({ do: "houses", color, changes });
             onClose();
           }}
         >
           {asked ? "Waiting for the banker" : count === 0 ? "Pick how many" : `Ask to ${count > 0 ? "buy" : "sell"} ${Math.abs(count)} for ${money(housesPrice(color, count))}`}
         </button>
       </div>
-      {!asked && count >= 0 && !more.ok && <p className="mt-3 text-sm text-white/60">{more.reason}</p>}
+      {!asked && count >= 0 && stuck && !stuck.ok && <p className="mt-3 text-sm text-white/60">{stuck.reason}</p>}
     </Sheet>
   );
 }

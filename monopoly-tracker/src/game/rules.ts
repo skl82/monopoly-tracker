@@ -259,46 +259,76 @@ export function sell(game: GameState, playerId: string, name: string): Outcome {
   };
 }
 
+/** Houses to add to (above 0) or take off (below 0) each property. */
+export type HouseChanges = Record<string, number>;
+export const totalHouses = (changes: HouseChanges) => Object.values(changes).reduce((sum, n) => sum + n, 0);
+
 /**
- * Where houses go when a player buys (count above 0) or sells (below 0) that many across a set, one at a time,
- * keeping it even. Leftover houses go on the dearest property and come off the cheapest.
+ * Shares out houses bought (above 0) or sold (below 0) evenly across a set.
+ * Leftover houses go on the dearest property and come off the cheapest.
+ */
+export function spreadHouses(game: GameState, color: ColorKey, count: number): HouseChanges {
+  const names = setNames(color);
+  const changes: HouseChanges = {};
+  for (let i = 0; i < Math.abs(count); i++) {
+    const now = names.map((n) => levelOf(game, n) + (changes[n] ?? 0));
+    const name = count > 0 ? names[now.lastIndexOf(Math.min(...now))] : names[now.indexOf(Math.max(...now))];
+    changes[name] = (changes[name] ?? 0) + Math.sign(count);
+  }
+  return changes;
+}
+
+/**
+ * Checks a change of houses in one set and works out an order to do it in. With even building on, every
+ * house has to go on the lowest property and come off the highest. With it off, they can go anywhere.
  * Phones run this for their preview. It makes no history entries, because crypto.randomUUID is
  * missing on plain http pages, such as a phone on the dev server.
  */
-export function planHouses(game: GameState, playerId: string, color: ColorKey, count: number): { ok: true; order: string[]; levels: Record<string, number> } | { ok: false; reason: string } {
+export function planHouses(game: GameState, playerId: string, color: ColorKey, changes: HouseChanges): { ok: true; order: string[]; levels: Record<string, number> } | { ok: false; reason: string } {
   const no = (reason: string) => ({ ok: false as const, reason });
-  if (!Number.isInteger(count) || count === 0 || Math.abs(count) > 15) return no("Pick how many houses.");
   const player = playerById(game, playerId);
   if (!player) return no("That player isn't in this game.");
   const { label, houseCost } = COLORS[color];
   if (!houseCost) return no("Houses only go on color properties.");
   if (!ownsFullSet(player, color)) return no(`Own the full ${label} set first.`);
   const names = setNames(color);
+  const entries = Object.entries(changes).filter(([, n]) => n !== 0);
+  if (entries.length === 0 || entries.some(([name, n]) => !names.includes(name) || !Number.isInteger(n))) return no("Pick how many houses.");
+  const buying = entries[0][1] > 0;
+  if (entries.some(([, n]) => n > 0 !== buying)) return no("Buy or sell, not both at once.");
   const mortgaged = names.find((n) => isMortgaged(game, n));
-  if (count > 0 && mortgaged) return no(`Unmortgage ${mortgaged} before building in this set.`);
-  const standing = names.reduce((sum, n) => sum + levelOf(game, n), 0);
-  if (count > names.length * 5 - standing) return no(`The ${label} set doesn't have room for that many.`);
-  if (-count > standing) return no(`There aren't that many houses on the ${label} set.`);
-  if (count * houseCost > player.cash) return no(`That costs ${money(count * houseCost)} and ${player.name} has ${money(player.cash)}.`);
+  if (buying && mortgaged) return no(`Unmortgage ${mortgaged} before building in this set.`);
+  for (const [name, n] of entries) {
+    if (levelOf(game, name) + n > 5) return no(`${name} doesn't have room for that many.`);
+    if (levelOf(game, name) + n < 0) return no(`There aren't that many houses on ${name}.`);
+  }
+  const cost = totalHouses(changes) * houseCost;
+  if (cost > player.cash) return no(`That costs ${money(cost)} and ${player.name} has ${money(player.cash)}.`);
   const levels = { ...game.levels };
+  const left = Object.fromEntries(entries);
   const order: string[] = [];
-  for (let i = 0; i < Math.abs(count); i++) {
-    const now = names.map((n) => levels[n] || 0);
-    const name = count > 0 ? names[now.lastIndexOf(Math.min(...now))] : names[now.indexOf(Math.max(...now))];
-    levels[name] = (levels[name] || 0) + Math.sign(count);
+  const pick = buying ? Math.min : Math.max;
+  const levelsOf = (some: string[]) => some.map((n) => levels[n] || 0);
+  for (let todo = entries.map(([name]) => name); todo.length > 0; todo = todo.filter((n) => left[n] !== 0)) {
+    const next = pick(...levelsOf(todo));
+    if (game.evenBuildEnforced && next !== pick(...levelsOf(names))) return no(`Even building is on, so houses have to be ${buying ? "added" : "sold"} evenly across the set.`);
+    const name = todo.find((n) => (levels[n] || 0) === next)!;
+    const step = buying ? 1 : -1;
+    levels[name] = next + step;
+    left[name] -= step;
     order.push(name);
   }
   return { ok: true, order, levels };
 }
 
 /** Buys or sells houses across a set as planned above. All of it happens, or none. */
-export function changeHouses(game: GameState, playerId: string, color: ColorKey, count: number): Outcome {
-  const plan = planHouses(game, playerId, color, count);
+export function changeHouses(game: GameState, playerId: string, color: ColorKey, changes: HouseChanges): Outcome {
+  const plan = planHouses(game, playerId, color, changes);
   if (!plan.ok) return plan;
   let now = game;
   const txns: Txn[] = [];
   for (const name of plan.order) {
-    const step = count > 0 ? build(now, playerId, name) : sell(now, playerId, name);
+    const step = totalHouses(changes) > 0 ? build(now, playerId, name) : sell(now, playerId, name);
     if (!step.ok) return step;
     now = step.game;
     txns.push(...step.txns);
