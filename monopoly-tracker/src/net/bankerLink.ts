@@ -125,7 +125,12 @@ export class BankerLink {
       this.pending.delete(playerId);
       const old = this.links.get(playerId);
       this.links.set(playerId, { pc, channel, lastHeard: Date.now() });
-      old?.pc.close(); // the newest scan of a code wins
+      // The newest scan of a code wins. The other device is told to stop, or it would reconnect and take the seat back.
+      if (old) {
+        const bye: ToPhone = { t: "bye", reason: "This code was opened on another device or tab. Scan it again to play from here." };
+        if (old.channel.readyState === "open") old.channel.send(JSON.stringify(bye));
+        setTimeout(() => old.pc.close(), 300);
+      }
       this.changed();
       this.events.onJoined(playerId);
     };
