@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react'
-import { Analytics } from '@vercel/analytics/react'
+import { Analytics, type BeforeSendEvent } from '@vercel/analytics/react'
 import MonopolyCashTracker from './MonopolyCashTracker'
 import { readJoinHash } from './net/messages.ts'
 
@@ -20,13 +20,16 @@ if (isPhone) document.documentElement.classList.add('phone')
 // Scanning a newer code in the same tab only changes the part after the #, which doesn't load the page again.
 window.addEventListener('hashchange', () => readJoinHash(window.location.hash) && window.location.reload())
 
+// Counts a visit without the rest of the address, which is where codes go.
+const siteOnly = ({ type, url }: BeforeSendEvent) => ({ type, url: new URL(url).origin + '/' })
+
 function App() {
   // No analytics on phones.
   if (isPhone) return <Suspense><PhonePlayer code={code} /></Suspense>
   return (
     <>
       <MonopolyCashTracker />
-      <Analytics />
+      <Analytics beforeSend={siteOnly} />
     </>
   )
 }

@@ -29,6 +29,8 @@ A convenient dashboard for Monopoly nights. Instead of shuffling paper money, ev
 | Storage | [Dexie](https://dexie.org) (IndexedDB) for named saves, `localStorage` for the autosave |
 | Hosting | Vercel, deployed on every push to `main`, with Vercel Analytics |
 
+Vercel Analytics counts visits to the banker's page. It's given the site's address and nothing after it, so never a code, and phones don't load it. `monopoly-tracker/vercel.json` sets the security headers, including which servers the page may talk to. If you host it with your own `VITE_SIGNAL_URL`, add that server to `connect-src` there.
+
 There's no backend: all game state stays in the banker's browser, so nobody needs an account. Unless you open it to phones, the game never leaves the device.
 
 ## Phones
@@ -38,7 +40,8 @@ The top bar has a switch: the laptop icon is **Laptop only** (how every session 
 - **How they connect:** WebRTC, straight between the phone and the banker's browser. A PeerServer introduces them (the free public one at `0.peerjs.com` by default, or your own through `VITE_SIGNAL_URL`). It sees each device's public IP address, like any site you visit, and encrypted messages it can't read.
 - **Same Wi-Fi:** no STUN or TURN servers are used, and both ends throw away any address that isn't local, so there's no route in from outside. A VPN that joins two networks can still count as local. Some guest and campus networks stop devices from reaching each other, and then phones can't join.
 - **Who can do what:** each code belongs to one player. Phones only send requests. The banker's browser checks who sent it and works out the amount itself.
-- **What's kept:** nothing. Codes live in the banker's tab and are gone when it closes, refreshes, starts a new game or goes back to Laptop only. A phone that reloads scans again. The banker's autosave and named saves work as before and hold no codes.
+- **Codes work once:** the first phone to use a code gets a private pass, which it uses to reconnect, and the banker's screen moves on to a fresh code. A photo of a used code is worthless. Scanning the current one moves that player to a new phone.
+- **What's kept:** nothing. Codes and passes live in the banker's tab and are gone when it closes, refreshes, starts a new game or goes back to Laptop only. A phone that reloads scans again. The banker's autosave and named saves work as before and hold no codes.
 - **Paying:** "Pay Players/Center" pays the center pot, or the same amount to each player picked. The banker gets a notification and hands out the pot.
 - **Money and history:** a chip drops down whenever a player's money changes. Tapping the balance shows a player their own transactions. The banker's History has everyone's.
 - **Houses and lifting a mortgage** are requests. They show up on the banker's screen to approve or decline. A full color set is one card on the phone: tap its header to ask for houses, or a property to see its rents. The even-build switch under Game Rules applies to phones too: with it off, players pick which property each house goes on.
