@@ -1,0 +1,480 @@
+// Board data and rules, shared by the banker's view and the phone view.
+// Everything here is pure: a rule takes a game and returns either a new game plus
+// history entries, or the reason it isn't allowed. No React, no alerts, no DOM.
+
+export type Player = {
+  id: string;
+  name: string;
+  cash: number;
+  properties: string[];
+  /** Set once a player can't cover a debt. Absent in older saves, which means still in. */
+  out?: boolean;
+};
+
+/** Stand in for a player's id in history: the bank, and the center pot. */
+export const BANK = "BANK";
+export const CENTER = "CENTER";
+
+export type Txn = {
+  id: string;
+  ts: number;
+  kind:
+    | "add"
+    | "subtract"
+    | "transfer"
+    | "set-start"
+    | "reset"
+    | "remove-player"
+    | "add-player"
+    | "acquire"
+    | "build"
+    | "sell"
+    | "mortgage"
+    | "unmortgage"
+    | "bankrupt";
+  amount?: number;
+  fromId?: string;
+  toId?: string;
+  playerId?: string;
+  propertyName?: string;
+  newLevel?: number;
+  note?: string;
+  /** bankrupt only: what passed to the creditor, and the 10% they paid the bank on mortgages. */
+  properties?: string[];
+  interest?: number;
+};
+
+export type ColorKey =
+  | "brown"
+  | "light-blue"
+  | "magenta"
+  | "orange"
+  | "red"
+  | "yellow"
+  | "green"
+  | "dark-blue"
+  | "railroad"
+  | "utility";
+
+export type Property = {
+  name: string;
+  color: ColorKey;
+  price: number;
+  kind: "color" | "railroad" | "utility";
+  houseCost?: number;
+  rents?: { site: number; set: number; h1: number; h2: number; h3: number; h4: number; hotel: number };
+};
+
+// ===== Property data (US standard) =====
+export const COLORS: Record<ColorKey, { label: string; hex: string; setSize: number; houseCost?: number }> = {
+  brown: { label: "Brown", hex: "#955436", setSize: 2, houseCost: 50 },
+  "light-blue": { label: "Light Blue", hex: "#9ADCFB", setSize: 3, houseCost: 50 },
+  magenta: { label: "Magenta", hex: "#D13A7A", setSize: 3, houseCost: 100 },
+  orange: { label: "Orange", hex: "#F7941D", setSize: 3, houseCost: 100 },
+  red: { label: "Red", hex: "#ED1C24", setSize: 3, houseCost: 150 },
+  yellow: { label: "Yellow", hex: "#FFF200", setSize: 3, houseCost: 150 },
+  green: { label: "Green", hex: "#00A651", setSize: 3, houseCost: 200 },
+  "dark-blue": { label: "Dark Blue", hex: "#1C4AA1", setSize: 2, houseCost: 200 },
+  railroad: { label: "Railroad", hex: "#111111", setSize: 4 },
+  utility: { label: "Utility", hex: "#7E7E7E", setSize: 2 },
+};
+
+export const PROPERTIES: Property[] = [
+  // Browns
+  { name: "Mediterranean Avenue", color: "brown", price: 60, kind: "color", houseCost: 50, rents: { site: 2, set: 4, h1: 10, h2: 30, h3: 90, h4: 160, hotel: 250 } },
+  { name: "Baltic Avenue", color: "brown", price: 60, kind: "color", houseCost: 50, rents: { site: 4, set: 8, h1: 20, h2: 60, h3: 180, h4: 320, hotel: 450 } },
+  // Light Blues
+  { name: "Oriental Avenue", color: "light-blue", price: 100, kind: "color", houseCost: 50, rents: { site: 6, set: 12, h1: 30, h2: 90, h3: 270, h4: 400, hotel: 550 } },
+  { name: "Vermont Avenue", color: "light-blue", price: 100, kind: "color", houseCost: 50, rents: { site: 6, set: 12, h1: 30, h2: 90, h3: 270, h4: 400, hotel: 550 } },
+  { name: "Connecticut Avenue", color: "light-blue", price: 120, kind: "color", houseCost: 50, rents: { site: 8, set: 16, h1: 40, h2: 100, h3: 300, h4: 450, hotel: 600 } },
+  // Magentas
+  { name: "St. Charles Place", color: "magenta", price: 140, kind: "color", houseCost: 100, rents: { site: 10, set: 20, h1: 50, h2: 150, h3: 450, h4: 625, hotel: 750 } },
+  { name: "States Avenue", color: "magenta", price: 140, kind: "color", houseCost: 100, rents: { site: 10, set: 20, h1: 50, h2: 150, h3: 450, h4: 625, hotel: 750 } },
+  { name: "Virginia Avenue", color: "magenta", price: 160, kind: "color", houseCost: 100, rents: { site: 12, set: 24, h1: 60, h2: 180, h3: 500, h4: 700, hotel: 900 } },
+  // Oranges
+  { name: "St. James Place", color: "orange", price: 180, kind: "color", houseCost: 100, rents: { site: 14, set: 28, h1: 70, h2: 200, h3: 550, h4: 750, hotel: 950 } },
+  { name: "Tennessee Avenue", color: "orange", price: 180, kind: "color", houseCost: 100, rents: { site: 14, set: 28, h1: 70, h2: 200, h3: 550, h4: 750, hotel: 950 } },
+  { name: "New York Avenue", color: "orange", price: 200, kind: "color", houseCost: 100, rents: { site: 16, set: 32, h1: 80, h2: 220, h3: 600, h4: 800, hotel: 1000 } },
+  // Reds
+  { name: "Kentucky Avenue", color: "red", price: 220, kind: "color", houseCost: 150, rents: { site: 18, set: 36, h1: 90, h2: 250, h3: 700, h4: 875, hotel: 1050 } },
+  { name: "Indiana Avenue", color: "red", price: 220, kind: "color", houseCost: 150, rents: { site: 18, set: 36, h1: 90, h2: 250, h3: 700, h4: 875, hotel: 1050 } },
+  { name: "Illinois Avenue", color: "red", price: 240, kind: "color", houseCost: 150, rents: { site: 20, set: 40, h1: 100, h2: 300, h3: 750, h4: 925, hotel: 1100 } },
+  // Yellows
+  { name: "Atlantic Avenue", color: "yellow", price: 260, kind: "color", houseCost: 150, rents: { site: 22, set: 44, h1: 110, h2: 330, h3: 800, h4: 975, hotel: 1150 } },
+  { name: "Ventnor Avenue", color: "yellow", price: 260, kind: "color", houseCost: 150, rents: { site: 22, set: 44, h1: 110, h2: 330, h3: 800, h4: 975, hotel: 1150 } },
+  { name: "Marvin Gardens", color: "yellow", price: 280, kind: "color", houseCost: 150, rents: { site: 24, set: 48, h1: 120, h2: 360, h3: 850, h4: 1025, hotel: 1200 } },
+  // Greens
+  { name: "Pacific Avenue", color: "green", price: 300, kind: "color", houseCost: 200, rents: { site: 26, set: 52, h1: 130, h2: 390, h3: 900, h4: 1100, hotel: 1275 } },
+  { name: "North Carolina Avenue", color: "green", price: 300, kind: "color", houseCost: 200, rents: { site: 26, set: 52, h1: 130, h2: 390, h3: 900, h4: 1100, hotel: 1275 } },
+  { name: "Pennsylvania Avenue", color: "green", price: 320, kind: "color", houseCost: 200, rents: { site: 28, set: 56, h1: 150, h2: 450, h3: 1000, h4: 1200, hotel: 1400 } },
+  // Dark Blues
+  { name: "Park Place", color: "dark-blue", price: 350, kind: "color", houseCost: 200, rents: { site: 35, set: 70, h1: 175, h2: 500, h3: 1100, h4: 1300, hotel: 1500 } },
+  { name: "Boardwalk", color: "dark-blue", price: 400, kind: "color", houseCost: 200, rents: { site: 50, set: 100, h1: 200, h2: 600, h3: 1400, h4: 1700, hotel: 2000 } },
+  // Railroads
+  { name: "Reading Railroad", color: "railroad", price: 200, kind: "railroad" },
+  { name: "Pennsylvania Railroad", color: "railroad", price: 200, kind: "railroad" },
+  { name: "B. & O. Railroad", color: "railroad", price: 200, kind: "railroad" },
+  { name: "Short Line", color: "railroad", price: 200, kind: "railroad" },
+  // Utilities
+  { name: "Electric Company", color: "utility", price: 150, kind: "utility" },
+  { name: "Water Works", color: "utility", price: 150, kind: "utility" },
+];
+
+// ===== Game state the rules read and write =====
+export type GameState = {
+  players: Player[];
+  /** 0 = none, 1-4 = houses, 5 = hotel */
+  levels: Record<string, number>;
+  mortgages: Record<string, boolean>;
+  evenBuildEnforced: boolean;
+};
+
+export type Outcome = { ok: true; game: GameState; txns: Txn[] } | { ok: false; reason: string };
+
+const no = (reason: string): Outcome => ({ ok: false, reason });
+const txn = (t: Omit<Txn, "id" | "ts">): Txn => ({ id: crypto.randomUUID(), ts: Date.now(), ...t });
+export const money = (n: number) => `$${n.toLocaleString("en-US")}`;
+
+// ===== Lookups =====
+export const getProperty = (name: string) => PROPERTIES.find((p) => p.name === name);
+export const playerById = (game: GameState, id: string) => game.players.find((p) => p.id === id);
+export const ownerOf = (game: GameState, name: string) => game.players.find((p) => p.properties.includes(name));
+export const levelOf = (game: GameState, name: string) => game.levels[name] || 0;
+export const isMortgaged = (game: GameState, name: string) => !!game.mortgages[name];
+
+export const ownsFullSet = (player: Player, color: ColorKey) =>
+  player.properties.filter((name) => getProperty(name)?.color === color).length === COLORS[color].setSize;
+
+export const setNames = (color: ColorKey) => PROPERTIES.filter((p) => p.color === color).map((p) => p.name);
+
+// ===== Prices =====
+export const mortgageValue = (name: string) => Math.floor((getProperty(name)?.price || 0) / 2);
+export const unmortgageCost = (name: string) => Math.ceil((mortgageValue(name) * 11) / 10);
+export const mortgageInterest = (name: string) => Math.ceil(mortgageValue(name) / 10);
+export const houseRefund = (name: string) => Math.floor((getProperty(name)?.houseCost || 0) / 2);
+
+const withCash = (game: GameState, id: string, delta: number): GameState => ({
+  ...game,
+  players: game.players.map((p) => (p.id === id ? { ...p, cash: p.cash + delta } : p)),
+});
+
+// ===== What's allowed: null means yes, otherwise the reason =====
+const notYours = (game: GameState, playerId: string, name: string) => {
+  const owner = ownerOf(game, name);
+  if (!getProperty(name)) return "That isn't a property on this board.";
+  if (!owner || owner.id !== playerId) return `${name} belongs to someone else.`;
+  if (owner.out) return `${owner.name} is out of the game.`;
+  return null;
+};
+
+export function buildProblem(game: GameState, playerId: string, name: string): string | null {
+  const mine = notYours(game, playerId, name);
+  if (mine) return mine;
+  const prop = getProperty(name)!;
+  const owner = ownerOf(game, name)!;
+  if (prop.kind !== "color" || !prop.houseCost) return "Houses only go on color properties.";
+  // The full set is always needed. The Game Rules switch only covers building evenly.
+  if (!ownsFullSet(owner, prop.color)) return `Own the full ${COLORS[prop.color].label} set before building.`;
+  const mortgaged = setNames(prop.color).find((n) => isMortgaged(game, n));
+  if (mortgaged) return `Unmortgage ${mortgaged} before building in this set.`;
+  const level = levelOf(game, name);
+  if (level >= 5) return `${name} already has a hotel.`;
+  if (game.evenBuildEnforced && level > Math.min(...setNames(prop.color).map((n) => levelOf(game, n))))
+    return "Add houses evenly across the set (difference of one max).";
+  if (owner.cash < prop.houseCost) return `That costs ${money(prop.houseCost)} and ${owner.name} has ${money(owner.cash)}.`;
+  return null;
+}
+
+export function sellProblem(game: GameState, playerId: string, name: string): string | null {
+  const mine = notYours(game, playerId, name);
+  if (mine) return mine;
+  const level = levelOf(game, name);
+  if (level <= 0) return "No houses to sell there.";
+  if (game.evenBuildEnforced && level < Math.max(...setNames(getProperty(name)!.color).map((n) => levelOf(game, n))))
+    return "Sell houses evenly across the set, starting with the property that has the most.";
+  return null;
+}
+
+export function mortgageProblem(game: GameState, playerId: string, name: string): string | null {
+  const mine = notYours(game, playerId, name);
+  if (mine) return mine;
+  if (isMortgaged(game, name)) return `${name} is already mortgaged.`;
+  // The whole set, not just this property: the official rules want every building in the group sold first.
+  const { color } = getProperty(name)!;
+  if (setNames(color).some((n) => levelOf(game, n) > 0)) return `Sell every house on the ${COLORS[color].label} set before mortgaging.`;
+  return null;
+}
+
+export function unmortgageProblem(game: GameState, playerId: string, name: string): string | null {
+  const mine = notYours(game, playerId, name);
+  if (mine) return mine;
+  if (!isMortgaged(game, name)) return `${name} isn't mortgaged.`;
+  const owner = ownerOf(game, name)!;
+  const cost = unmortgageCost(name);
+  if (owner.cash < cost) return `That costs ${money(cost)} and ${owner.name} has ${money(owner.cash)}.`;
+  return null;
+}
+
+// ===== Moves =====
+export function build(game: GameState, playerId: string, name: string): Outcome {
+  const problem = buildProblem(game, playerId, name);
+  if (problem) return no(problem);
+  const cost = getProperty(name)!.houseCost!;
+  const next = levelOf(game, name) + 1;
+  const paid = withCash(game, playerId, -cost);
+  return {
+    ok: true,
+    game: { ...paid, levels: { ...game.levels, [name]: next } },
+    txns: [
+      txn({ kind: "transfer", fromId: playerId, toId: "BANK", amount: cost, note: next === 5 ? `Build HOTEL on ${name}` : `Build house on ${name}` }),
+      txn({ kind: "build", playerId, propertyName: name, newLevel: next }),
+    ],
+  };
+}
+
+/** One house on each property in the set that can take one. All of them are paid for, or none are built. */
+export function buildAcrossSet(game: GameState, playerId: string, color: ColorKey): Outcome {
+  const player = playerById(game, playerId);
+  if (!player) return no("That player isn't in this game.");
+  if (!COLORS[color]?.houseCost) return no("Houses only go on color properties.");
+  if (!ownsFullSet(player, color)) return no("Own the full color set before building across it.");
+  const mortgaged = setNames(color).find((n) => isMortgaged(game, n));
+  if (mortgaged) return no(`Unmortgage ${mortgaged} before building in this set.`);
+  const lowest = Math.min(...setNames(color).map((n) => levelOf(game, n)));
+  const targets = setNames(color).filter((n) => levelOf(game, n) < 5 && (!game.evenBuildEnforced || levelOf(game, n) === lowest));
+  if (targets.length === 0) return no(`Nothing in the ${COLORS[color].label} set can take another house.`);
+  const total = targets.length * COLORS[color].houseCost!;
+  if (player.cash < total) return no(`That costs ${money(total)} and ${player.name} has ${money(player.cash)}.`);
+  let now = game;
+  const txns: Txn[] = [];
+  for (const name of targets) {
+    const step = build(now, playerId, name);
+    if (!step.ok) return step;
+    now = step.game;
+    txns.push(...step.txns);
+  }
+  return { ok: true, game: now, txns };
+}
+
+export function sell(game: GameState, playerId: string, name: string): Outcome {
+  const problem = sellProblem(game, playerId, name);
+  if (problem) return no(problem);
+  const level = levelOf(game, name);
+  const refund = houseRefund(name);
+  return {
+    ok: true,
+    game: { ...withCash(game, playerId, refund), levels: { ...game.levels, [name]: level - 1 } },
+    txns: [
+      txn({ kind: "add", playerId, amount: refund, note: level === 5 ? `Sell HOTEL from ${name}` : `Sell house from ${name}` }),
+      txn({ kind: "sell", playerId, propertyName: name, newLevel: level - 1 }),
+    ],
+  };
+}
+
+/** Houses to add to (above 0) or take off (below 0) each property. */
+export type HouseChanges = Record<string, number>;
+export const totalHouses = (changes: HouseChanges) => Object.values(changes).reduce((sum, n) => sum + n, 0);
+
+/**
+ * Shares out houses bought (above 0) or sold (below 0) evenly across a set.
+ * Leftover houses go on the dearest property and come off the cheapest.
+ */
+export function spreadHouses(game: GameState, color: ColorKey, count: number): HouseChanges {
+  const names = setNames(color);
+  const changes: HouseChanges = {};
+  for (let i = 0; i < Math.abs(count); i++) {
+    const now = names.map((n) => levelOf(game, n) + (changes[n] ?? 0));
+    const name = count > 0 ? names[now.lastIndexOf(Math.min(...now))] : names[now.indexOf(Math.max(...now))];
+    changes[name] = (changes[name] ?? 0) + Math.sign(count);
+  }
+  return changes;
+}
+
+/**
+ * Checks a change of houses in one set and works out an order to do it in. With even building on, every
+ * house has to go on the lowest property and come off the highest. With it off, they can go anywhere.
+ * Phones run this for their preview. It makes no history entries, because crypto.randomUUID is
+ * missing on plain http pages, such as a phone on the dev server.
+ */
+export function planHouses(game: GameState, playerId: string, color: ColorKey, changes: HouseChanges): { ok: true; order: string[]; levels: Record<string, number> } | { ok: false; reason: string } {
+  const no = (reason: string) => ({ ok: false as const, reason });
+  const player = playerById(game, playerId);
+  if (!player) return no("That player isn't in this game.");
+  const { label, houseCost } = COLORS[color];
+  if (!houseCost) return no("Houses only go on color properties.");
+  if (!ownsFullSet(player, color)) return no(`Own the full ${label} set first.`);
+  const names = setNames(color);
+  const entries = Object.entries(changes).filter(([, n]) => n !== 0);
+  if (entries.length === 0 || entries.some(([name, n]) => !names.includes(name) || !Number.isInteger(n))) return no("Pick how many houses.");
+  const buying = entries[0][1] > 0;
+  if (entries.some(([, n]) => n > 0 !== buying)) return no("Buy or sell, not both at once.");
+  const mortgaged = names.find((n) => isMortgaged(game, n));
+  if (buying && mortgaged) return no(`Unmortgage ${mortgaged} before building in this set.`);
+  for (const [name, n] of entries) {
+    if (levelOf(game, name) + n > 5) return no(`${name} doesn't have room for that many.`);
+    if (levelOf(game, name) + n < 0) return no(`There aren't that many houses on ${name}.`);
+  }
+  const cost = totalHouses(changes) * houseCost;
+  if (cost > player.cash) return no(`That costs ${money(cost)} and ${player.name} has ${money(player.cash)}.`);
+  const levels = { ...game.levels };
+  const left = Object.fromEntries(entries);
+  const order: string[] = [];
+  const pick = buying ? Math.min : Math.max;
+  const levelsOf = (some: string[]) => some.map((n) => levels[n] || 0);
+  for (let todo = entries.map(([name]) => name); todo.length > 0; todo = todo.filter((n) => left[n] !== 0)) {
+    const next = pick(...levelsOf(todo));
+    if (game.evenBuildEnforced && next !== pick(...levelsOf(names))) return no(`Even building is on, so houses have to be ${buying ? "added" : "sold"} evenly across the set.`);
+    const name = todo.find((n) => (levels[n] || 0) === next)!;
+    const step = buying ? 1 : -1;
+    levels[name] = next + step;
+    left[name] -= step;
+    order.push(name);
+  }
+  return { ok: true, order, levels };
+}
+
+/** Buys or sells houses across a set as planned above. All of it happens, or none. */
+export function changeHouses(game: GameState, playerId: string, color: ColorKey, changes: HouseChanges): Outcome {
+  const plan = planHouses(game, playerId, color, changes);
+  if (!plan.ok) return plan;
+  let now = game;
+  const txns: Txn[] = [];
+  for (const name of plan.order) {
+    const step = totalHouses(changes) > 0 ? build(now, playerId, name) : sell(now, playerId, name);
+    if (!step.ok) return step;
+    now = step.game;
+    txns.push(...step.txns);
+  }
+  return { ok: true, game: now, txns };
+}
+
+export function mortgage(game: GameState, playerId: string, name: string): Outcome {
+  const problem = mortgageProblem(game, playerId, name);
+  if (problem) return no(problem);
+  const value = mortgageValue(name);
+  return {
+    ok: true,
+    game: { ...withCash(game, playerId, value), mortgages: { ...game.mortgages, [name]: true } },
+    txns: [
+      txn({ kind: "transfer", fromId: "BANK", toId: playerId, amount: value, note: `Mortgage ${name}` }),
+      txn({ kind: "mortgage", playerId, propertyName: name, amount: value }),
+    ],
+  };
+}
+
+export function unmortgage(game: GameState, playerId: string, name: string): Outcome {
+  const problem = unmortgageProblem(game, playerId, name);
+  if (problem) return no(problem);
+  const cost = unmortgageCost(name);
+  return {
+    ok: true,
+    game: { ...withCash(game, playerId, -cost), mortgages: { ...game.mortgages, [name]: false } },
+    txns: [
+      txn({ kind: "transfer", fromId: playerId, toId: "BANK", amount: cost, note: `Unmortgage ${name}` }),
+      txn({ kind: "unmortgage", playerId, propertyName: name, amount: cost }),
+    ],
+  };
+}
+
+// ===== Rent =====
+export function rentFor(game: GameState, name: string, diceTotal?: number): number {
+  const prop = getProperty(name);
+  const owner = ownerOf(game, name);
+  if (!prop || !owner || isMortgaged(game, name)) return 0;
+  const owned = (kind: Property["kind"]) => owner.properties.filter((n) => getProperty(n)?.kind === kind).length;
+  if (prop.kind === "railroad") return [0, 25, 50, 100, 200][owned("railroad")] || 25;
+  if (prop.kind === "utility") return (diceTotal || 0) * (owned("utility") >= 2 ? 10 : 4);
+  const r = prop.rents;
+  if (!r) return 0;
+  const level = levelOf(game, name);
+  if (level === 0) return ownsFullSet(owner, prop.color) ? r.set : r.site;
+  return [r.h1, r.h2, r.h3, r.h4, r.hotel][level - 1];
+}
+
+/** The most a player could have in hand after selling every house and mortgaging everything. */
+export function mostTheyCanRaise(game: GameState, playerId: string): number {
+  const player = playerById(game, playerId);
+  if (!player) return 0;
+  return player.properties.reduce(
+    (sum, n) => sum + levelOf(game, n) * houseRefund(n) + (isMortgaged(game, n) ? 0 : mortgageValue(n)),
+    player.cash
+  );
+}
+
+/** Pays in full or not at all, so a short player never creates money. */
+export function payPlayer(game: GameState, fromId: string, toId: string, amount: number, note: string): Outcome {
+  const from = playerById(game, fromId);
+  const to = playerById(game, toId);
+  if (!from || !to || fromId === toId) return no("Pick two different players.");
+  if (from.out || to.out) return no(`${(from.out ? from : to).name} is out of the game.`);
+  if (!Number.isInteger(amount) || amount <= 0) return no("There's nothing to pay.");
+  if (from.cash < amount) {
+    const most = mostTheyCanRaise(game, fromId);
+    return no(
+      most >= amount
+        ? `${from.name} owes ${money(amount)} and has ${money(from.cash)}. They need to raise ${money(amount - from.cash)} more by selling houses or mortgaging.`
+        : `${from.name} owes ${money(amount)} and can raise ${money(most)} at most, even after selling every house and mortgaging everything.`
+    );
+  }
+  return {
+    ok: true,
+    game: withCash(withCash(game, fromId, -amount), toId, amount),
+    txns: [txn({ kind: "transfer", fromId, toId, amount, note })],
+  };
+}
+
+/**
+ * Out of the game, owing another player, the bank or the center pot. Follows the official rules:
+ * - houses and hotels go back to the bank at half price, and that cash goes to the creditor;
+ * - the creditor gets all cash and every property, and mortgaged ones stay mortgaged;
+ * - the creditor pays the bank 10% interest on each mortgaged property they receive
+ *   (capped at the cash they have, so nobody goes below zero);
+ * - owing the bank or the pot, the cash goes there and every property returns to the bank, free of its mortgage.
+ */
+export function goBankrupt(game: GameState, playerId: string, creditorId: string, debt: number): Outcome {
+  const player = playerById(game, playerId);
+  const creditor = playerById(game, creditorId);
+  const toBank = creditorId === BANK || creditorId === CENTER;
+  if (!player || (!creditor && !toBank) || playerId === creditorId) return no("Pick two different players.");
+  if (player.out || creditor?.out) return no(`${player.out ? player.name : creditor?.name} is out of the game.`);
+  const most = mostTheyCanRaise(game, playerId);
+  if (most >= debt) return no(`${player.name} can still raise ${money(most)}, which covers ${money(debt)}.`);
+
+  const handedOver = player.cash + player.properties.reduce((sum, n) => sum + levelOf(game, n) * houseRefund(n), 0);
+  const interestDue = player.properties.filter((n) => isMortgaged(game, n)).reduce((sum, n) => sum + mortgageInterest(n), 0);
+  const interest = creditor ? Math.min(interestDue, creditor.cash + handedOver) : 0;
+  const event = txn({
+    kind: "bankrupt",
+    playerId,
+    toId: creditorId,
+    amount: handedOver,
+    properties: [...player.properties],
+    interest,
+    note: player.name,
+  });
+  return { ok: true, game: replayBankrupt(game, event), txns: [event] };
+}
+
+/** Applies a bankrupt entry. Undo and redo rebuild the game from history, so they use it too. */
+export function replayBankrupt(game: GameState, t: Txn): GameState {
+  const passed = t.properties ?? [];
+  const levels = { ...game.levels };
+  for (const name of passed) levels[name] = 0;
+  const mortgages = { ...game.mortgages };
+  if (t.toId === BANK || t.toId === CENTER) for (const name of passed) delete mortgages[name];
+  return {
+    ...game,
+    levels,
+    mortgages,
+    players: game.players.map((p) => {
+      if (p.id === t.playerId) return { ...p, cash: 0, properties: [], out: true };
+      if (p.id === t.toId)
+        return {
+          ...p,
+          cash: Math.max(0, p.cash + (t.amount ?? 0) - (t.interest ?? 0)),
+          properties: [...p.properties, ...passed.filter((n) => !p.properties.includes(n))],
+        };
+      return p;
+    }),
+  };
+}

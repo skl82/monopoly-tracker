@@ -1,0 +1,143 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as r from "../src/game/rules.ts";
+
+const player = (id: string, cash: number, properties: string[] = []): r.Player => ({ id, name: id, cash, properties });
+const game = (players: r.Player[], more: Partial<r.GameState> = {}): r.GameState => ({ players, levels: {}, mortgages: {}, evenBuildEnforced: true, ...more });
+const ok = (o: r.Outcome) => {
+  assert.ok(o.ok, o.ok ? "" : o.reason);
+  return o;
+};
+const refused = (o: r.Outcome) => {
+  assert.equal(o.ok, false);
+  return o.ok ? "" : o.reason;
+};
+const cash = (g: r.GameState, id: string) => r.playerById(g, id)!.cash;
+
+const BROWNS = ["Mediterranean Avenue", "Baltic Avenue"];
+const BLUES = ["Park Place", "Boardwalk"];
+
+test("rent follows the board: site, full set, houses, hotel, railroads, utilities, mortgaged", () => {
+  assert.equal(r.rentFor(game([player("a", 0, ["Boardwalk"])]), "Boardwalk"), 50);
+  assert.equal(r.rentFor(game([player("a", 0, BLUES)]), "Boardwalk"), 100);
+  assert.equal(r.rentFor(game([player("a", 0, BLUES)], { levels: { Boardwalk: 1 } }), "Boardwalk"), 200);
+  assert.equal(r.rentFor(game([player("a", 0, BLUES)], { levels: { Boardwalk: 5 } }), "Boardwalk"), 2000);
+  assert.equal(r.rentFor(game([player("a", 0, ["Reading Railroad", "Short Line", "B. & O. Railroad"])]), "Short Line"), 100);
+  assert.equal(r.rentFor(game([player("a", 0, ["Water Works"])]), "Water Works", 7), 28);
+  assert.equal(r.rentFor(game([player("a", 0, ["Water Works", "Electric Company"])]), "Water Works", 7), 70);
+  assert.equal(r.rentFor(game([player("a", 0, BLUES)], { mortgages: { Boardwalk: true } }), "Boardwalk"), 0);
+});
+
+test("the full set is needed to build, with even building on or off", () => {
+  for (const evenBuildEnforced of [true, false]) {
+    const g = game([player("a", 1000, ["Boardwalk"])], { evenBuildEnforced });
+    assert.match(refused(r.build(g, "a", "Boardwalk")), /full Dark Blue set/);
+    assert.match(refused(r.buildAcrossSet(g, "a", "dark-blue")), /full color set/);
+  }
+});
+
+test("the switch only covers building evenly", () => {
+  const levels = { Boardwalk: 1 };
+  assert.match(refused(r.build(game([player("a", 1000, BLUES)], { levels }), "a", "Boardwalk")), /evenly/);
+  const g = ok(r.build(game([player("a", 1000, BLUES)], { levels, evenBuildEnforced: false }), "a", "Boardwalk")).game;
+  assert.equal(r.levelOf(g, "Boardwalk"), 2);
+});
+
+test("no building anywhere in a set with a mortgaged property", () => {
+  const g = game([player("a", 1000, BLUES)], { mortgages: { "Park Place": true } });
+  assert.match(refused(r.build(g, "a", "Boardwalk")), /Unmortgage Park Place/);
+  assert.match(refused(r.buildAcrossSet(g, "a", "dark-blue")), /Unmortgage Park Place/);
+});
+
+test("building costs what it costs, and nobody builds on credit", () => {
+  assert.equal(cash(ok(r.build(game([player("a", 200, BLUES)]), "a", "Boardwalk")).game, "a"), 0);
+  assert.match(refused(r.build(game([player("a", 199, BLUES)]), "a", "Boardwalk")), /costs \$200/);
+  assert.match(refused(r.buildAcrossSet(game([player("a", 399, BLUES)]), "a", "dark-blue")), /costs \$400/);
+});
+
+test("a house across the set evens it up, then adds one each, and stops at hotels", () => {
+  let g = ok(r.buildAcrossSet(game([player("a", 1000, BROWNS)], { levels: { "Baltic Avenue": 1 } }), "a", "brown")).game;
+  assert.deepEqual(BROWNS.map((n) => r.levelOf(g, n)), [1, 1]);
+  for (let i = 0; i < 4; i++) g = ok(r.buildAcrossSet(g, "a", "brown")).game;
+  assert.deepEqual(BROWNS.map((n) => r.levelOf(g, n)), [5, 5]);
+  assert.equal(cash(g, "a"), 1000 - 9 * 50);
+  assert.match(refused(r.buildAcrossSet(g, "a", "brown")), /Nothing/);
+});
+
+test("selling refunds half, mortgaging pays half, lifting costs 110%", () => {
+  const g = ok(r.sell(game([player("a", 0, BLUES)], { levels: { Boardwalk: 1 } }), "a", "Boardwalk")).game;
+  assert.equal(cash(g, "a"), 100);
+  const m = ok(r.mortgage(g, "a", "Boardwalk")).game;
+  assert.equal(cash(m, "a"), 300);
+  assert.equal(cash(ok(r.unmortgage(m, "a", "Boardwalk")).game, "a"), 80);
+  assert.match(refused(r.mortgage(game([player("a", 0, BLUES)], { levels: { Boardwalk: 1 } }), "a", "Boardwalk")), /Sell every house/);
+});
+
+test("nobody can touch someone else's property", () => {
+  const g = game([player("a", 1000, BLUES), player("b", 1000)]);
+  for (const move of [r.build, r.sell, r.mortgage, r.unmortgage]) assert.match(refused(move(g, "b", "Boardwalk")), /someone else/);
+});
+
+test("rent is paid in full or not at all", () => {
+  const g = game([player("a", 50, ["Boardwalk"]), player("b", 0)]);
+  const reason = refused(r.payPlayer(g, "a", "b", 200, "Rent"));
+  assert.match(reason, /raise \$150 more/);
+  const after = ok(r.payPlayer(ok(r.mortgage(g, "a", "Boardwalk")).game, "a", "b", 200, "Rent")).game;
+  assert.deepEqual([cash(after, "a"), cash(after, "b")], [50, 200]);
+});
+
+test("what a player can raise counts houses at half price, then mortgages", () => {
+  const g = game([player("a", 10, [...BLUES, "Water Works"])], { levels: { Boardwalk: 2, "Park Place": 1 }, mortgages: { "Water Works": true } });
+  assert.equal(r.mostTheyCanRaise(g, "a"), 10 + 3 * 100 + 200 + 175);
+  // Actually doing it gets to the same number.
+  let now = g;
+  for (const name of ["Boardwalk", "Boardwalk", "Park Place"]) now = ok(r.sell(now, "a", name)).game;
+  for (const name of BLUES) now = ok(r.mortgage(now, "a", name)).game;
+  assert.equal(cash(now, "a"), r.mostTheyCanRaise(g, "a"));
+});
+
+test("a player who can still cover the debt isn't put out", () => {
+  const g = game([player("a", 50, ["Boardwalk"]), player("b", 0)]);
+  assert.match(refused(r.goBankrupt(g, "a", "b", 250)), /can still raise \$250/);
+  ok(r.goBankrupt(g, "a", "b", 251));
+});
+
+test("going out hands everything to the creditor, by the official rules", () => {
+  const g = game([player("a", 30, [...BROWNS, "Reading Railroad"]), player("b", 100, ["Boardwalk"])], {
+    levels: { "Mediterranean Avenue": 2, "Baltic Avenue": 1 },
+    mortgages: { "Reading Railroad": true },
+  });
+  const { game: after, txns } = ok(r.goBankrupt(g, "a", "b", 2000));
+  const [a, b] = after.players;
+  assert.deepEqual([a.cash, a.properties, a.out], [0, [], true]);
+  // 100 + 30 cash + 3 houses at 25 - 10% of the railroad's $100 mortgage
+  assert.equal(b.cash, 100 + 30 + 75 - 10);
+  assert.deepEqual(b.properties, ["Boardwalk", ...BROWNS, "Reading Railroad"]);
+  assert.equal(r.isMortgaged(after, "Reading Railroad"), true);
+  assert.deepEqual(BROWNS.map((n) => r.levelOf(after, n)), [0, 0]);
+  // Undo and redo rebuild from history, so replaying the entry must land in the same place.
+  assert.deepEqual(r.replayBankrupt(g, txns[0]), after);
+  assert.match(refused(r.payPlayer(after, "b", "a", 1, "x")), /out of the game/);
+});
+
+test("interest on mortgages never takes the creditor below zero", () => {
+  const g = game([player("a", 0, ["Boardwalk"]), player("b", 5)], { mortgages: { Boardwalk: true } });
+  assert.equal(cash(ok(r.goBankrupt(g, "a", "b", 50)).game, "b"), 0);
+});
+
+test("a house anywhere in the set stops every property in it being mortgaged", () => {
+  for (const evenBuildEnforced of [true, false]) {
+    const g = game([player("a", 0, [...BLUES, "Baltic Avenue"])], { levels: { Boardwalk: 1 }, evenBuildEnforced });
+    assert.match(refused(r.mortgage(g, "a", "Park Place")), /Sell every house on the Dark Blue set/);
+    ok(r.mortgage(g, "a", "Baltic Avenue"));
+    ok(r.mortgage(ok(r.sell(g, "a", "Boardwalk")).game, "a", "Park Place"));
+  }
+});
+
+test("houses come off evenly, unless the switch is off", () => {
+  const levels = { Boardwalk: 3, "Park Place": 3 };
+  const once = ok(r.sell(game([player("a", 0, BLUES)], { levels }), "a", "Boardwalk")).game;
+  assert.match(refused(r.sell(once, "a", "Boardwalk")), /evenly/);
+  ok(r.sell(ok(r.sell(once, "a", "Park Place")).game, "a", "Boardwalk"));
+  ok(r.sell({ ...once, evenBuildEnforced: false }, "a", "Boardwalk"));
+});

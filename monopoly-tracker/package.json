@@ -5,13 +5,17 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:phones": "vite --host",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
+    "test": "node --test \"tests/*.test.ts\"",
     "preview": "vite preview"
   },
   "dependencies": {
+    "@noble/ciphers": "^2.5.0",
     "@vercel/analytics": "^2.0.1",
     "dexie": "^4.2.1",
+    "qrcode.react": "^4.2.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0"
   },
@@ -30,6 +34,6 @@
     "tailwindcss": "^3.4.19",
     "typescript": "~5.9.3",
     "typescript-eslint": "^8.46.4",
-    "vite": "^7.3.7"
+    "vite": "^7.3.8"
   }
 }

@@ -1,117 +1,33 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { db, type SavedGame } from "./db";
+import * as rules from "./game/rules.ts";
+import { BANK, CENTER, COLORS, PROPERTIES, getProperty, ownsFullSet, type ColorKey, type Outcome, type Player, type Txn } from "./game/rules.ts";
+import { act, answerBank, bustToBank, claimCenter, payCenter, viewFor, withoutPlayer, type BankRequest, type PhoneAction, type RentRequest, type Table, type TableOutcome } from "./game/table.ts";
+import ThemeToggle from "./ThemeToggle";
+import DeviceToggle from "./phone/DeviceToggle";
+import PhonesPanel from "./phone/PhonesPanel";
+import Requests from "./phone/Requests";
+import { usePhones } from "./phone/usePhones";
 import type { JSX } from "react";
 
-type Player = { id: string; name: string; cash: number; properties: string[] };
-type Txn = {
-  id: string;
-  ts: number;
-  kind:
-    | "add"
-    | "subtract"
-    | "transfer"
-    | "set-start"
-    | "reset"
-    | "remove-player"
-    | "add-player"
-    | "acquire"
-    | "build"
-    | "sell"
-    | "mortgage"
-    | "unmortgage";
-  amount?: number;
-  fromId?: string;
-  toId?: string;
-  playerId?: string;
-  propertyName?: string;
-  newLevel?: number;
-  note?: string;
-};
-
-type ColorKey =
-  | "brown"
-  | "light-blue"
-  | "magenta"
-  | "orange"
-  | "red"
-  | "yellow"
-  | "green"
-  | "dark-blue"
-  | "railroad"
-  | "utility";
-
-type Property = {
-  name: string;
-  color: ColorKey;
-  price: number;
-  kind: "color" | "railroad" | "utility";
-  houseCost?: number;
-  rents?: { site: number; set: number; h1: number; h2: number; h3: number; h4: number; hotel: number };
-};
-
-// Monopoly Tracker — single-file React component
+// Monopoly Tracker — the banker's view. Board data and rules live in game/rules.ts, shared with the phone view.
 // New in this version:
 // - Mortgages: mortgage/unmortgage properties (no rent while mortgaged). Mortgage value = 50% of price; unmortgage = 110% of mortgage value.
 // - Paying Rent UI streamlined: fields stacked; tiny dice input tucked in the card corner.
 // - Header cleanup: removed Pass GO toggle; compact top-right HUD now also includes Starting Cash, New Game, and icon Undo/Redo.
 // - Add Player collapsed into a square + button that expands inline.
 
+/** The board's darkest colors are lifted in dark mode, or railroads would be black on black. */
+const COLORS_ON_DARK: typeof COLORS = {
+  ...COLORS,
+  brown: { ...COLORS.brown, hex: "#C08058" },
+  magenta: { ...COLORS.magenta, hex: "#EC6BA2" },
+  "dark-blue": { ...COLORS["dark-blue"], hex: "#6E9BF0" },
+  railroad: { ...COLORS.railroad, hex: "#E5E5EA" },
+  utility: { ...COLORS.utility, hex: "#A8A8AE" },
+};
+
 export default function MonopolyCashTracker() {
-  // ===== Property Data (US Standard) =====
-  const COLORS: Record<ColorKey, { label: string; hex: string; setSize: number; houseCost?: number }> = {
-    brown: { label: "Brown", hex: "#955436", setSize: 2, houseCost: 50 },
-    "light-blue": { label: "Light Blue", hex: "#9ADCFB", setSize: 3, houseCost: 50 },
-    magenta: { label: "Magenta", hex: "#D13A7A", setSize: 3, houseCost: 100 },
-    orange: { label: "Orange", hex: "#F7941D", setSize: 3, houseCost: 100 },
-    red: { label: "Red", hex: "#ED1C24", setSize: 3, houseCost: 150 },
-    yellow: { label: "Yellow", hex: "#FFF200", setSize: 3, houseCost: 150 },
-    green: { label: "Green", hex: "#00A651", setSize: 3, houseCost: 200 },
-    "dark-blue": { label: "Dark Blue", hex: "#1C4AA1", setSize: 2, houseCost: 200 },
-    railroad: { label: "Railroad", hex: "#111111", setSize: 4 },
-    utility: { label: "Utility", hex: "#7E7E7E", setSize: 2 },
-  };
-
-  const PROPERTIES: Property[] = [
-    // Browns
-    { name: "Mediterranean Avenue", color: "brown", price: 60, kind: "color", houseCost: 50, rents: { site: 2, set: 4, h1: 10, h2: 30, h3: 90, h4: 160, hotel: 250 } },
-    { name: "Baltic Avenue", color: "brown", price: 60, kind: "color", houseCost: 50, rents: { site: 4, set: 8, h1: 20, h2: 60, h3: 180, h4: 320, hotel: 450 } },
-    // Light Blues
-    { name: "Oriental Avenue", color: "light-blue", price: 100, kind: "color", houseCost: 50, rents: { site: 6, set: 12, h1: 30, h2: 90, h3: 270, h4: 400, hotel: 550 } },
-    { name: "Vermont Avenue", color: "light-blue", price: 100, kind: "color", houseCost: 50, rents: { site: 6, set: 12, h1: 30, h2: 90, h3: 270, h4: 400, hotel: 550 } },
-    { name: "Connecticut Avenue", color: "light-blue", price: 120, kind: "color", houseCost: 50, rents: { site: 8, set: 16, h1: 40, h2: 100, h3: 300, h4: 450, hotel: 600 } },
-    // Magentas
-    { name: "St. Charles Place", color: "magenta", price: 140, kind: "color", houseCost: 100, rents: { site: 10, set: 20, h1: 50, h2: 150, h3: 450, h4: 625, hotel: 750 } },
-    { name: "States Avenue", color: "magenta", price: 140, kind: "color", houseCost: 100, rents: { site: 10, set: 20, h1: 50, h2: 150, h3: 450, h4: 625, hotel: 750 } },
-    { name: "Virginia Avenue", color: "magenta", price: 160, kind: "color", houseCost: 100, rents: { site: 12, set: 24, h1: 60, h2: 180, h3: 500, h4: 700, hotel: 900 } },
-    // Oranges
-    { name: "St. James Place", color: "orange", price: 180, kind: "color", houseCost: 100, rents: { site: 14, set: 28, h1: 70, h2: 200, h3: 550, h4: 750, hotel: 950 } },
-    { name: "Tennessee Avenue", color: "orange", price: 180, kind: "color", houseCost: 100, rents: { site: 14, set: 28, h1: 70, h2: 200, h3: 550, h4: 750, hotel: 950 } },
-    { name: "New York Avenue", color: "orange", price: 200, kind: "color", houseCost: 100, rents: { site: 16, set: 32, h1: 80, h2: 220, h3: 600, h4: 800, hotel: 1000 } },
-    // Reds
-    { name: "Kentucky Avenue", color: "red", price: 220, kind: "color", houseCost: 150, rents: { site: 18, set: 36, h1: 90, h2: 250, h3: 700, h4: 875, hotel: 1050 } },
-    { name: "Indiana Avenue", color: "red", price: 220, kind: "color", houseCost: 150, rents: { site: 18, set: 36, h1: 90, h2: 250, h3: 700, h4: 875, hotel: 1050 } },
-    { name: "Illinois Avenue", color: "red", price: 240, kind: "color", houseCost: 150, rents: { site: 20, set: 40, h1: 100, h2: 300, h3: 750, h4: 925, hotel: 1100 } },
-    // Yellows
-    { name: "Atlantic Avenue", color: "yellow", price: 260, kind: "color", houseCost: 150, rents: { site: 22, set: 44, h1: 110, h2: 330, h3: 800, h4: 975, hotel: 1150 } },
-    { name: "Ventnor Avenue", color: "yellow", price: 260, kind: "color", houseCost: 150, rents: { site: 22, set: 44, h1: 110, h2: 330, h3: 800, h4: 975, hotel: 1150 } },
-    { name: "Marvin Gardens", color: "yellow", price: 280, kind: "color", houseCost: 150, rents: { site: 24, set: 48, h1: 120, h2: 360, h3: 850, h4: 1025, hotel: 1200 } },
-    // Greens
-    { name: "Pacific Avenue", color: "green", price: 300, kind: "color", houseCost: 200, rents: { site: 26, set: 52, h1: 130, h2: 390, h3: 900, h4: 1100, hotel: 1275 } },
-    { name: "North Carolina Avenue", color: "green", price: 300, kind: "color", houseCost: 200, rents: { site: 26, set: 52, h1: 130, h2: 390, h3: 900, h4: 1100, hotel: 1275 } },
-    { name: "Pennsylvania Avenue", color: "green", price: 320, kind: "color", houseCost: 200, rents: { site: 28, set: 56, h1: 150, h2: 450, h3: 1000, h4: 1200, hotel: 1400 } },
-    // Dark Blues
-    { name: "Park Place", color: "dark-blue", price: 350, kind: "color", houseCost: 200, rents: { site: 35, set: 70, h1: 175, h2: 500, h3: 1100, h4: 1300, hotel: 1500 } },
-    { name: "Boardwalk", color: "dark-blue", price: 400, kind: "color", houseCost: 200, rents: { site: 50, set: 100, h1: 200, h2: 600, h3: 1400, h4: 1700, hotel: 2000 } },
-    // Railroads
-    { name: "Reading Railroad", color: "railroad", price: 200, kind: "railroad" },
-    { name: "Pennsylvania Railroad", color: "railroad", price: 200, kind: "railroad" },
-    { name: "B. & O. Railroad", color: "railroad", price: 200, kind: "railroad" },
-    { name: "Short Line", color: "railroad", price: 200, kind: "railroad" },
-    // Utilities
-    { name: "Electric Company", color: "utility", price: 150, kind: "utility" },
-    { name: "Water Works", color: "utility", price: 150, kind: "utility" },
-  ];
-
   // ===== State =====
   const [players, setPlayers] = useState<Player[]>([]);
   const [startingCash, setStartingCash] = useState<number>(1500);
@@ -171,6 +87,12 @@ export default function MonopolyCashTracker() {
   const [saveNameInput, setSaveNameInput] = useState("");
   const [selectedSaveId, setSelectedSaveId] = useState<number | null>(null);
 
+  // Rent that players have asked for from their phones and nobody has answered yet
+  const [requests, setRequests] = useState<RentRequest[]>([]);
+  // Mortgages to lift and houses to buy or sell, waiting for the banker
+  const [bankAsks, setBankAsks] = useState<BankRequest[]>([]);
+  const [phonesOpen, setPhonesOpen] = useState(false);
+
   const denominations = [1, 5, 10, 20, 50, 100, 500];
 
   // ===== Persistence =====
@@ -205,7 +127,14 @@ export default function MonopolyCashTracker() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // The first run still holds the empty starting state. Saving it would wipe the game that's being
+  // loaded, which the dev server does on every refresh because React runs effects twice there.
+  const firstSave = useRef(true);
   useEffect(() => {
+    if (firstSave.current) {
+      firstSave.current = false;
+      return;
+    }
     try {
       const payload = { players, startingCash, history, customChips, levels, mortgages, evenBuildEnforced, centerPot, theme };
       localStorage.setItem(LS_KEY, JSON.stringify(payload));
@@ -263,6 +192,8 @@ export default function MonopolyCashTracker() {
   }, []);
 
   // ===== Derived =====
+  const colors = theme === "dark" ? COLORS_ON_DARK : COLORS;
+  const inGame = players.filter((p) => !p.out);
   const totalCash = useMemo(() => players.reduce((s, p) => s + p.cash, 0), [players]);
   const topBankroll = useMemo(() => {
     if (players.length === 0) return null;
@@ -274,29 +205,6 @@ export default function MonopolyCashTracker() {
   // ===== Helpers =====
   const getPlayer = (id: string) => players.find((p) => p.id === id);
   const getOwnerOf = (propertyName: string) => players.find((p) => p.properties.includes(propertyName));
-  const getProperty = (name: string) => PROPERTIES.find((p) => p.name === name);
-  const ownsFullSet = (player: Player, color: ColorKey) => {
-    const size = COLORS[color].setSize;
-    const count = player.properties.map(getProperty).filter((p) => p && p.color === color).length;
-    return count === size;
-  };
-
-  const canBuildEvenly = (player: Player, prop: Property, propertyName: string) => {
-    if (!evenBuildEnforced || prop.kind !== "color") return true;
-    if (!ownsFullSet(player, prop.color)) {
-      alert("Own the full color set to build while even-building enforcement is enabled.");
-      return false;
-    }
-    const colorProps = PROPERTIES.filter((p) => p.kind === "color" && p.color === prop.color);
-    const levelsInSet = colorProps.map((p) => propertyLevel(p.name));
-    const minLevel = levelsInSet.length > 0 ? Math.min(...levelsInSet) : 0;
-    if (propertyLevel(propertyName) > minLevel) {
-      alert("Add houses evenly across the set (difference of one max).");
-      return false;
-    }
-    return true;
-  };
-
   const propertyLevel = (name: string) => levels[name] || 0;
   const isMortgaged = (name: string) => !!mortgages[name];
 
@@ -304,6 +212,70 @@ export default function MonopolyCashTracker() {
     setHistory((h) => [txn, ...h]);
     setRedoStack([]);
   };
+
+  // ===== Shared rules =====
+  // The rules in game/rules.ts take the whole game and return the next one. The ref holds the
+  // newest game, so two phone messages that land before a re-render don't work from the same copy.
+  const tableRef = useRef<Table>({ game: { players: [], levels: {}, mortgages: {}, evenBuildEnforced: true }, requests: [], bank: [], pot: 0 });
+  useLayoutEffect(() => {
+    tableRef.current = { game: { players, levels, mortgages, evenBuildEnforced }, requests, bank: bankAsks, pot: centerPot };
+  }, [players, levels, mortgages, evenBuildEnforced, requests, bankAsks, centerPot]);
+
+  const commit = useCallback((table: Table, txns: Txn[]) => {
+    tableRef.current = table;
+    setPlayers(table.game.players);
+    setLevels(table.game.levels);
+    setMortgages(table.game.mortgages);
+    setRequests(table.requests);
+    setBankAsks(table.bank);
+    setCenterPot(table.pot);
+    if (txns.length === 0) return;
+    setHistory((h) => [...[...txns].reverse(), ...h]);
+    setRedoStack([]);
+  }, []);
+
+  /** For the banker's own buttons: apply the move, or say why not. */
+  const apply = (outcome: Outcome) => {
+    if (!outcome.ok) return alert(outcome.reason);
+    commit({ ...tableRef.current, game: outcome.game }, outcome.txns);
+  };
+
+  // ===== Phones =====
+  // Money players moved from their phones, shown to the banker for a few seconds
+  const [news, setNews] = useState<{ id: string; text: string }[]>([]);
+  const tellBanker = (text: string) => {
+    const id = crypto.randomUUID();
+    setNews((all) => [...all, { id, text }].slice(-4));
+    setTimeout(() => setNews((all) => all.filter((n) => n.id !== id)), 7_000);
+  };
+
+  const phones = usePhones({
+    players,
+    onAction: (playerId, action) => {
+      const outcome = runAs(playerId, action);
+      if (outcome.ok && outcome.news) tellBanker(outcome.news);
+      return outcome;
+    },
+    viewOf: (playerId) => viewFor(tableRef.current, playerId, history),
+  });
+
+  /** Runs a player's action, whether it came from their phone or the banker pressed it for them. */
+  const runAs = (playerId: string, action: PhoneAction): TableOutcome => {
+    return settle(act(tableRef.current, playerId, action));
+  };
+
+  const settle = (outcome: TableOutcome): TableOutcome => {
+    if (outcome.ok) {
+      commit(outcome.table, outcome.txns);
+      outcome.notes.forEach((note) => phones.notify(note.playerId, note.text));
+    }
+    return outcome;
+  };
+
+  const { refresh: refreshPhones } = phones;
+  useEffect(() => {
+    refreshPhones();
+  }, [refreshPhones, players, levels, mortgages, evenBuildEnforced, requests, bankAsks, history]);
 
   const addPlayer = (name: string) => {
     if (!name.trim()) return;
@@ -327,6 +299,7 @@ export default function MonopolyCashTracker() {
       player.properties.forEach((prop) => delete copy[prop]);
       return copy;
     });
+    setRequests((rs) => withoutPlayer(rs, id));
     pushHistory({ id: crypto.randomUUID(), ts: Date.now(), kind: "remove-player", playerId: id, note: player.name });
     if (selectedId === id) setSelectedId(null);
   };
@@ -337,7 +310,10 @@ export default function MonopolyCashTracker() {
     setRedoStack([]);
     setLevels({});
     setMortgages({});
-     setCenterPot(0);
+    setCenterPot(0);
+    setRequests([]);
+    setBankAsks([]);
+    phones.setOn(false);
     pushHistory({ id: crypto.randomUUID(), ts: Date.now(), kind: "reset", note: "New game" });
   };
 
@@ -346,16 +322,37 @@ export default function MonopolyCashTracker() {
     pushHistory({ id: crypto.randomUUID(), ts: Date.now(), kind: delta >= 0 ? "add" : "subtract", playerId, amount: Math.abs(delta), note });
   };
 
-  const contributeToCenter = (playerId: string, amount: number, note?: string) => {
-    if (amount <= 0) return;
-    adjustCash(playerId, -amount, note ?? "Paid to center");
-    setCenterPot((pot) => pot + amount);
+  /** Whether they have the cash for a bill from the bank or the pot. If they never could, offers to take them out. */
+  const canPayBank = (playerId: string, amount: number, to: typeof BANK | typeof CENTER): boolean => {
+    const player = rules.playerById(tableRef.current.game, playerId);
+    if (!player) return false;
+    if (player.cash >= amount) return true;
+    const most = rules.mostTheyCanRaise(tableRef.current.game, playerId);
+    const owes = `${player.name} owes ${rules.money(amount)}`;
+    if (most >= amount) {
+      alert(`${owes} and has ${rules.money(player.cash)}. They need to raise ${rules.money(amount - player.cash)} more by selling houses or mortgaging.`);
+      return false;
+    }
+    const goesTo = to === CENTER ? "Their cash goes into the center pot" : "Their cash goes to the bank";
+    if (confirm(`${owes} and can raise ${rules.money(most)} at most, even after selling every house and mortgaging everything.\n\nTake ${player.name} out of the game? ${goesTo}, and their properties go back to the bank.`)) {
+      const outcome = settle(bustToBank(tableRef.current, playerId, amount, to));
+      if (!outcome.ok) alert(outcome.reason);
+    }
+    return false;
+  };
+
+  const adjustByBanker = (playerId: string, delta: number, note?: string) => {
+    if (delta >= 0 || canPayBank(playerId, -delta, BANK)) adjustCash(playerId, delta, note);
+  };
+
+  const contributeToCenter = (playerId: string, amount: number) => {
+    if (!canPayBank(playerId, amount, CENTER)) return;
+    const outcome = settle(payCenter(tableRef.current, playerId, amount));
+    if (!outcome.ok) alert(outcome.reason);
   };
 
   const claimCenterPot = (playerId: string) => {
-    if (centerPot <= 0) return;
-    adjustCash(playerId, centerPot, "Collected center pot");
-    setCenterPot(0);
+    settle(claimCenter(tableRef.current, playerId));
   };
 
   const defaultSaveName = () => {
@@ -437,7 +434,8 @@ export default function MonopolyCashTracker() {
       setMortgages(data.mortgages ?? {});
       setEvenBuildEnforced(data.evenBuildEnforced ?? true);
       setCenterPot(data.centerPot ?? 0);
-      setTheme(data.theme === "dark" ? "dark" : "light");
+      setRequests([]);
+    setBankAsks([]);
     } catch (e) {
       console.error("Load failed", e);
       alert("Could not load saved game.");
@@ -463,6 +461,8 @@ export default function MonopolyCashTracker() {
   };
 
   const acquireProperty = (playerId: string, propertyName: string, price: number) => {
+    const buyer = getPlayer(playerId);
+    if (!buyer || buyer.out) return;
     const owner = getOwnerOf(propertyName);
     if (owner) {
       if (owner.id === playerId) {
@@ -470,6 +470,10 @@ export default function MonopolyCashTracker() {
       } else {
         alert(`${propertyName} is already owned by ${owner.name}.`);
       }
+      return;
+    }
+    if (buyer.cash < price) {
+      alert(`${buyer.name} can't buy ${propertyName}. It costs ${fmt(price)} and they have ${fmt(buyer.cash)}.`);
       return;
     }
     transfer(playerId, "BANK", price, `Purchased ${propertyName}`);
@@ -481,77 +485,41 @@ export default function MonopolyCashTracker() {
     pushHistory({ id: crypto.randomUUID(), ts: Date.now(), kind: "acquire", playerId, propertyName, amount: price });
   };
 
-  const buildOn = (playerId: string, propertyName: string) => {
-    const owner = getOwnerOf(propertyName);
-    if (!owner || owner.id !== playerId) return;
+  const game = () => tableRef.current.game;
+  const buildOn = (playerId: string, propertyName: string) => apply(rules.build(game(), playerId, propertyName));
+  const sellFrom = (playerId: string, propertyName: string) => apply(rules.sell(game(), playerId, propertyName));
+  const doMortgage = (playerId: string, name: string) => apply(rules.mortgage(game(), playerId, name));
+  const doUnmortgage = (playerId: string, name: string) => apply(rules.unmortgage(game(), playerId, name));
+  const buildSetOnce = (playerId: string, color: ColorKey) => apply(rules.buildAcrossSet(game(), playerId, color));
+
+  /** Asks the banker first, since it ends someone's game. */
+  const confirmBankrupt = (payerId: string, ownerId: string, amount: number) => {
+    const payer = getPlayer(payerId);
+    const owner = getPlayer(ownerId);
+    if (!payer || !owner) return false;
+    const most = rules.money(rules.mostTheyCanRaise(game(), payerId));
+    return confirm(
+      `${payer.name} owes ${rules.money(amount)} and can raise ${most} at most, even after selling every house and mortgaging everything.\n\nTake ${payer.name} out of the game? ${owner.name} gets their cash and properties.`
+    );
+  };
+
+  const payRent = (payerId: string, propertyName: string, dice: number) => {
+    const payer = getPlayer(payerId);
     const prop = getProperty(propertyName);
-    if (!prop || prop.kind !== "color" || !prop.houseCost) return;
-    if (isMortgaged(propertyName)) return alert("Unmortgage before building.");
-    if (!canBuildEvenly(owner, prop, propertyName)) return;
-    const current = propertyLevel(propertyName);
-    if (current >= 5) return; // already hotel
-    transfer(playerId, "BANK", prop.houseCost, current === 4 ? `Build HOTEL on ${propertyName}` : `Build house on ${propertyName}`);
-    const next = current + 1;
-    setLevels((lv) => ({ ...lv, [propertyName]: next }));
-    pushHistory({ id: crypto.randomUUID(), ts: Date.now(), kind: "build", playerId, propertyName, newLevel: next });
-  };
-
-  const sellFrom = (playerId: string, propertyName: string) => {
-    const owner = getOwnerOf(propertyName);
-    if (!owner || owner.id !== playerId) return;
-    const prop = getProperty(propertyName);
-    if (!prop || prop.kind !== "color" || !prop.houseCost) return;
-    const current = propertyLevel(propertyName);
-    if (current <= 0) return; // nothing to sell
-    const refund = Math.floor(prop.houseCost / 2);
-    adjustCash(playerId, refund, current === 5 ? `Sell HOTEL from ${propertyName}` : `Sell house from ${propertyName}`);
-    const next = current - 1; // hotel→4 houses, or decrement houses
-    setLevels((lv) => ({ ...lv, [propertyName]: next }));
-    pushHistory({ id: crypto.randomUUID(), ts: Date.now(), kind: "sell", playerId, propertyName, newLevel: next });
-  };
-
-  // Mortgage helpers
-  const mortgageValue = (name: string) => Math.floor((getProperty(name)?.price || 0) / 2);
-  const canMortgage = (playerId: string, name: string) => {
-    const prop = getProperty(name);
-    if (!prop) return false;
-    // no buildings allowed on color properties
-    if (prop.kind === "color" && propertyLevel(name) > 0) return false;
-    // must be owned by player and not already mortgaged
-    const owner = getOwnerOf(name);
-    return owner?.id === playerId && !isMortgaged(name);
-  };
-  const canUnmortgage = (playerId: string, name: string) => getOwnerOf(name)?.id === playerId && isMortgaged(name);
-
-  const doMortgage = (playerId: string, name: string) => {
-    if (!canMortgage(playerId, name)) return;
-    const value = mortgageValue(name);
-    setMortgages((mg) => ({ ...mg, [name]: true }));
-    transfer("BANK", playerId, value, `Mortgage ${name}`);
-    pushHistory({ id: crypto.randomUUID(), ts: Date.now(), kind: "mortgage", playerId, propertyName: name, amount: value });
-  };
-
-  const doUnmortgage = (playerId: string, name: string) => {
-    if (!canUnmortgage(playerId, name)) return;
-    const value = mortgageValue(name);
-    const payoff = Math.ceil(value * 1.1); // 10% interest
-    transfer(playerId, "BANK", payoff, `Unmortgage ${name}`);
-    setMortgages((mg) => ({ ...mg, [name]: false }));
-    pushHistory({ id: crypto.randomUUID(), ts: Date.now(), kind: "unmortgage", playerId, propertyName: name, amount: payoff });
-  };
-
-  const buildSetOnce = (playerId: string, color: ColorKey) => {
-    const player = getPlayer(playerId);
-    if (!player) return;
-    if (evenBuildEnforced && !ownsFullSet(player, color)) {
-      alert("Own the full color set before building across it.");
-      return;
+    if (!payer || !prop) return alert("Pick a valid player and property.");
+    const owner = getOwnerOf(prop.name);
+    if (!owner) return alert("Property is unowned.");
+    if (owner.id === payer.id) return alert("They own this property—no rent.");
+    if (isMortgaged(prop.name)) return alert("Property is mortgaged—no rent.");
+    if (prop.kind === "utility" && !(dice > 0)) return alert("Enter the dice roll in the corner first.");
+    const amount = rules.rentFor(game(), prop.name, dice);
+    if (rules.mostTheyCanRaise(game(), payerId) < amount) {
+      if (!confirmBankrupt(payerId, owner.id, amount)) return;
+      const gone = rules.goBankrupt(game(), payerId, owner.id, amount);
+      if (!gone.ok) return alert(gone.reason);
+      return commit({ ...tableRef.current, game: gone.game, requests: withoutPlayer(tableRef.current.requests, payerId) }, gone.txns);
     }
-    const props = PROPERTIES.filter((p) => p.kind === "color" && p.color === color).map((p) => p.name);
-    for (const name of props) {
-      const owner = getOwnerOf(name);
-      if (owner?.id === playerId && propertyLevel(name) < 5 && !isMortgaged(name)) buildOn(playerId, name);
-    }
+    apply(rules.payPlayer(game(), payerId, owner.id, amount, `Rent for ${prop.name}`));
   };
 
   // ===== Undo/Redo (rebuild state) =====
@@ -621,6 +589,13 @@ export default function MonopolyCashTracker() {
           if (t.propertyName) mg[t.propertyName] = false;
           break;
         }
+        case "bankrupt": {
+          const next = rules.replayBankrupt({ players: ps, levels: lv, mortgages: mg, evenBuildEnforced }, t);
+          ps = next.players;
+          lv = next.levels;
+          mg = next.mortgages;
+          break;
+        }
       }
     }
 
@@ -629,12 +604,19 @@ export default function MonopolyCashTracker() {
     setMortgages(mg);
   };
 
+  /** Undo and redo rebuild the players from history. The pot just takes back, or repeats, the one step. */
+  const movePot = (t: Txn, direction: 1 | -1) => {
+    const into = t.toId === CENTER ? (t.amount ?? 0) : t.fromId === CENTER ? -(t.amount ?? 0) : 0;
+    if (into) setCenterPot((pot) => Math.max(0, pot + direction * into));
+  };
+
   const onUndo = () => {
     if (history.length === 0) return;
     const [head, ...rest] = history;
     setHistory(rest);
     setRedoStack((r) => [head, ...r]);
     rebuildFrom(rest);
+    movePot(head, -1);
   };
 
   const onRedo = () => {
@@ -644,33 +626,7 @@ export default function MonopolyCashTracker() {
     const newHist = [head, ...history];
     setHistory(newHist);
     rebuildFrom(newHist);
-  };
-
-  // ===== Rent Calculation =====
-  const calcRent = (propertyName: string, owner: Player | undefined, diceTotal: number | undefined) => {
-    const prop = getProperty(propertyName);
-    if (!prop || !owner) return 0;
-    if (isMortgaged(propertyName)) return 0; // no rent while mortgaged
-    if (prop.kind === "color") {
-      const level = propertyLevel(propertyName); // 0..5
-      if (!prop.rents) return 0;
-      if (level === 0) {
-        return ownsFullSet(owner, prop.color) ? prop.rents.set : prop.rents.site;
-      }
-      if (level === 1) return prop.rents.h1;
-      if (level === 2) return prop.rents.h2;
-      if (level === 3) return prop.rents.h3;
-      if (level === 4) return prop.rents.h4;
-      return prop.rents.hotel;
-    } else if (prop.kind === "railroad") {
-      const owned = owner.properties.map(getProperty).filter((p) => p?.kind === "railroad").length;
-      return [0, 25, 50, 100, 200][owned] || 25;
-    } else {
-      const owned = owner.properties.map(getProperty).filter((p) => p?.kind === "utility").length;
-      const roll = diceTotal || 0;
-      const multiplier = owned >= 2 ? 10 : 4;
-      return roll * multiplier;
-    }
+    movePot(head, 1);
   };
 
   // ===== Drag & Drop reorder =====
@@ -723,6 +679,14 @@ export default function MonopolyCashTracker() {
     const cashVal = Math.max(0, parseInt(tradeForm.cash || "0", 10));
     const exchangeCashVal = Math.max(0, parseInt(tradeForm.exchangeCash || "0", 10));
 
+    // Check both sides can pay before anything moves, so a trade can't create money
+    for (const [player, amount] of [[from, cashVal], [to, exchangeCashVal]] as const) {
+      if (player.cash < amount) {
+        alert(`${player.name} has ${fmt(player.cash)}, which doesn't cover ${fmt(amount)}.`);
+        return;
+      }
+    }
+
     // Move properties
     setPlayers((ps) =>
       ps.map((p) => {
@@ -766,9 +730,16 @@ export default function MonopolyCashTracker() {
   // ===== Render =====
   return (
     <div className="min-h-screen w-full bg-slate-50 text-slate-900">
+      <div className="pointer-events-none fixed inset-x-0 top-[4.25rem] z-[60] flex flex-col items-center gap-2 px-4" role="status">
+        {news.map((n) => (
+          <button key={n.id} className="drop-in pointer-events-auto rounded-full bg-emerald-600 px-4 py-2 text-sm font-semibold text-white shadow-lg" title="Dismiss" onClick={() => setNews((all) => all.filter((x) => x.id !== n.id))}>
+            {n.text}
+          </button>
+        ))}
+      </div>
       {saveModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/40 px-4">
-          <div className="w-full max-w-lg rounded-xl bg-white p-4 shadow-xl ring-1 ring-slate-200">
+          <div className="w-full max-w-lg rounded-xl bg-surface p-4 shadow-xl ring-1 ring-slate-200">
             <div className="flex items-center justify-between border-b border-slate-200 pb-2">
               <h2 className="text-lg font-semibold">Save Game</h2>
               <button className="rounded-md px-2 py-1 text-slate-500 hover:text-slate-800" onClick={() => setSaveModalOpen(false)}>✕</button>
@@ -829,13 +800,14 @@ export default function MonopolyCashTracker() {
         </div>
       )}
       {/* Compact HUD top-right: status + controls in one line */}
-      <div className="fixed right-3 top-3 z-40 hidden items-center gap-3 rounded-lg bg-white/90 px-3 py-2 text-xs shadow-sm ring-1 ring-slate-200 lg:flex">
+      <div className="fixed right-3 top-3 z-40 hidden items-center gap-3 rounded-lg bg-surface/90 px-3 py-2 text-xs shadow-sm ring-1 ring-slate-200 lg:flex">
         <div className="flex items-center gap-1"><span className="text-slate-500">Players</span><span className="font-semibold">{players.length}</span></div>
         <div className="flex items-center gap-1"><span className="text-slate-500">Cash</span><span className="font-semibold">{fmt(totalCash)}</span></div>
-        <div className="flex items-center gap-1"><span className="text-slate-500">Top</span><span className="font-semibold">{topBankroll ? `${topBankroll.name} · ${fmt(topBankroll.cash)}` : "—"}</span></div>
+        {/* Makes way on narrower laptops, so the rail doesn't cover the page title */}
+        <div className="hidden items-center gap-1 min-[1400px]:flex"><span className="text-slate-500">Top</span><span className="font-semibold">{topBankroll ? `${topBankroll.name} · ${fmt(topBankroll.cash)}` : "—"}</span></div>
         <div className="ml-2 flex items-center gap-1">
           <span className="text-slate-500">Start</span>
-          <input type="number" className="w-16 rounded border border-slate-300 bg-white px-1 py-0.5 text-right" value={startingCash} min={0}
+          <input type="number" className="w-16 rounded border border-slate-300 bg-surface px-1 py-0.5 text-right" value={startingCash} min={0}
             onChange={(e) => setStartingCash(parseInt(e.target.value || "0", 10))}
             onBlur={() => pushHistory({ id: crypto.randomUUID(), ts: Date.now(), kind: "set-start", amount: startingCash })} />
         </div>
@@ -845,23 +817,24 @@ export default function MonopolyCashTracker() {
         <button className="rounded bg-blue-600 px-2 py-1 font-semibold text-white ring-1 ring-blue-600 hover:bg-blue-700" onClick={openSaveModal} title="Save current game">
           Save
         </button>
-        <button className="rounded bg-white px-2 py-1 ring-1 ring-slate-200 disabled:opacity-40" onClick={onUndo} disabled={history.length === 0} title="Undo">
+        <button className="rounded bg-surface px-2 py-1 ring-1 ring-slate-200 disabled:opacity-40" onClick={onUndo} disabled={history.length === 0} title="Undo">
           ↶
         </button>
-        <button className="rounded bg-white px-2 py-1 ring-1 ring-slate-200 disabled:opacity-40" onClick={onRedo} disabled={redoStack.length === 0} title="Redo">
+        <button className="rounded bg-surface px-2 py-1 ring-1 ring-slate-200 disabled:opacity-40" onClick={onRedo} disabled={redoStack.length === 0} title="Redo">
           ↷
         </button>
+        <DeviceToggle phones={phones} onOpenCodes={() => setPhonesOpen(true)} />
         <div className="relative" ref={rulesRef}>
           <button
-            className="ml-1 flex items-center gap-1 rounded bg-slate-900 px-2 py-1 font-semibold text-white hover:bg-slate-800"
+            className=" flex items-center gap-1 rounded bg-slate-900 px-2 py-1 font-semibold text-white hover:bg-slate-800"
             onClick={() => setRulesOpen((v) => !v)}
-            title="Adjust in-game rules"
+            title="Game rules"
           >
             Game Rules
             <span className="text-[10px]">{rulesOpen ? "▴" : "▾"}</span>
           </button>
           {rulesOpen && (
-            <div className="absolute right-0 top-full mt-2 w-64 rounded-lg bg-white p-3 text-[11px] shadow-lg ring-1 ring-slate-200">
+            <div className="absolute right-0 top-full mt-2 w-64 rounded-lg bg-surface p-3 text-[11px] shadow-lg ring-1 ring-slate-200">
               <label className="flex items-center justify-between text-[12px] font-semibold text-slate-700">
                 <span>Even-building enforcement</span>
                 <input
@@ -884,7 +857,7 @@ export default function MonopolyCashTracker() {
         </button>
         <div className="relative">
           <button
-            className="rounded bg-yellow-400 px-2 py-1 font-semibold text-slate-900 ring-1 ring-yellow-300 hover:bg-yellow-300"
+            className="rounded bg-yellow-400 px-2 py-1 font-semibold text-black ring-1 ring-yellow-300 hover:bg-yellow-300"
             onClick={() => setSavesOpen((v) => !v)}
             title="Saved games"
           >
@@ -892,7 +865,7 @@ export default function MonopolyCashTracker() {
             <span className="ml-1 text-[10px]">{savesOpen ? "▴" : "▾"}</span>
           </button>
           {savesOpen && (
-            <div className="absolute right-0 top-full mt-2 w-52 rounded-lg bg-white p-2 text-sm shadow-lg ring-1 ring-slate-200">
+            <div className="absolute right-0 top-full mt-2 w-52 rounded-lg bg-surface p-2 text-sm shadow-lg ring-1 ring-slate-200">
               {savedGames.length === 0 ? (
                 <div className="px-2 py-1 text-xs text-slate-500">No saved games.</div>
               ) : (
@@ -913,12 +886,13 @@ export default function MonopolyCashTracker() {
             </div>
           )}
         </div>
+        <ThemeToggle theme={theme} onChange={setTheme} className="rounded px-2 py-1" />
       </div>
 
       {/* Mobile toggle button */}
       <div className="fixed right-3 top-3 z-40 lg:hidden">
         <button
-          className="flex h-10 w-10 items-center justify-center rounded-lg bg-white text-slate-700 shadow-md ring-1 ring-slate-200"
+          className="flex h-10 w-10 items-center justify-center rounded-lg bg-surface text-slate-700 shadow-md ring-1 ring-slate-200"
           onClick={() => setHudMenuOpen((v) => !v)}
           aria-label="Open game controls"
         >
@@ -937,7 +911,7 @@ export default function MonopolyCashTracker() {
           onClick={() => setHudMenuOpen(false)}
         />
         <div
-          className={`absolute right-0 top-0 h-full w-72 transform bg-white text-slate-900 shadow-xl transition-transform duration-300 ${
+          className={`absolute right-0 top-0 h-full w-72 transform bg-surface text-slate-900 shadow-xl transition-transform duration-300 ${
             hudMenuOpen ? "translate-x-0" : "translate-x-full"
           }`}
         >
@@ -958,7 +932,7 @@ export default function MonopolyCashTracker() {
               <label className="text-xs font-semibold uppercase text-slate-500">Starting cash</label>
               <input
                 type="number"
-                className="w-full rounded-md border border-slate-300 bg-white px-2 py-1 text-right"
+                className="w-full rounded-md border border-slate-300 bg-surface px-2 py-1 text-right"
                 value={startingCash}
                 min={0}
                 onChange={(e) => setStartingCash(parseInt(e.target.value || "0", 10))}
@@ -992,7 +966,7 @@ export default function MonopolyCashTracker() {
                 New Game
               </button>
               <button className="w-full rounded-md bg-blue-600 py-2 text-white ring-1 ring-blue-600 hover:bg-blue-700" onClick={() => { openSaveModal(); setHudMenuOpen(false); }}>Save Game</button>
-              <div className="rounded-lg bg-white ring-1 ring-slate-200">
+              <div className="rounded-lg bg-surface ring-1 ring-slate-200">
                 <div className="px-3 py-2 text-xs font-semibold uppercase text-slate-500">Saved Games</div>
                 {savedGames.length === 0 ? (
                   <div className="px-3 pb-3 text-xs text-slate-500">No saved games.</div>
@@ -1013,6 +987,16 @@ export default function MonopolyCashTracker() {
                 )}
               </div>
             </div>
+            <div className="mt-4 space-y-2 border-t border-slate-200 pt-4">
+              <div className="text-xs uppercase tracking-wide text-slate-500">Who can play from</div>
+              <DeviceToggle
+                phones={phones}
+                onOpenCodes={() => {
+                  setHudMenuOpen(false);
+                  setPhonesOpen(true);
+                }}
+              />
+            </div>
             <div className="mt-4 border-t border-slate-200 pt-4">
               <div className="text-xs uppercase tracking-wide text-slate-500">Game rules</div>
               <label className="mt-2 flex items-center justify-between text-sm font-medium">
@@ -1026,6 +1010,10 @@ export default function MonopolyCashTracker() {
               </label>
               <p className="mt-1 text-xs text-slate-500">Keeps house builds balanced across color sets.</p>
             </div>
+            <label className="mt-4 flex items-center justify-between border-t border-slate-200 pt-4 text-sm font-medium">
+              <span>Dark mode</span>
+              <input type="checkbox" className="h-4 w-4 accent-emerald-600" checked={theme === "dark"} onChange={(e) => setTheme(e.target.checked ? "dark" : "light")} />
+            </label>
           </div>
         </div>
       </div>
@@ -1037,7 +1025,7 @@ export default function MonopolyCashTracker() {
           onClick={() => setHistoryOpen(false)}
         />
         <div
-          className={`absolute right-0 top-0 h-full w-96 max-w-[90vw] transform bg-white text-slate-900 shadow-2xl transition-transform duration-300 ${
+          className={`absolute right-0 top-0 h-full w-96 max-w-[90vw] transform bg-surface text-slate-900 shadow-2xl transition-transform duration-300 ${
             historyOpen ? "translate-x-0" : "translate-x-full"
           }`}
         >
@@ -1078,7 +1066,7 @@ export default function MonopolyCashTracker() {
                     autoFocus
                     type="text"
                     placeholder="New player name"
-                    className="w-48 rounded-md border border-slate-300 bg-white px-3 py-1"
+                    className="w-48 rounded-md border border-slate-300 bg-surface px-3 py-1"
                     onKeyDown={(e) => {
                       const val = (e.target as HTMLInputElement).value;
                       if (e.key === "Enter") {
@@ -1089,27 +1077,44 @@ export default function MonopolyCashTracker() {
                       }
                     }}
                   />
-                  <button className="rounded-md bg-white px-2 py-1 text-xs ring-1 ring-slate-200" onClick={() => setAddOpen(false)}>Close</button>
+                  <button className="rounded-md bg-surface px-2 py-1 text-xs ring-1 ring-slate-200" onClick={() => setAddOpen(false)}>Close</button>
                 </div>
               )}
             </div>
           </div>
         </header>
+        {phonesOpen && phones.on && <PhonesPanel players={inGame} phones={phones} onClose={() => setPhonesOpen(false)} />}
+
+        <Requests
+          table={{ game: { players, levels, mortgages, evenBuildEnforced }, requests, bank: bankAsks, pot: centerPot }}
+          onPay={(r) => {
+            const outcome = runAs(r.payerId, { do: "pay", requestId: r.id });
+            if (!outcome.ok) alert(outcome.reason);
+          }}
+          onBank={(b, approve) => {
+            const outcome = settle(answerBank(tableRef.current, b.id, approve));
+            if (!outcome.ok) alert(outcome.reason);
+          }}
+          onDismiss={(r) => runAs(r.payerId, { do: "refuse", requestId: r.id })}
+          onOut={(r) => {
+            if (confirmBankrupt(r.payerId, r.ownerId, r.amount)) runAs(r.payerId, { do: "bust", requestId: r.id });
+          }}
+        />
 
         {/* Horizontal Bank strip (wide screens) */}
         <section className="mb-4 hidden lg:block">
-          <div className="flex items-center gap-3 rounded-xl bg-white px-3 py-2 shadow-sm ring-1 ring-slate-200">
+          <div className="flex items-center gap-3 rounded-xl bg-surface px-3 py-2 shadow-sm ring-1 ring-slate-200">
             <div className="whitespace-nowrap text-sm font-semibold">Bank — Properties</div>
             <div className="relative w-full overflow-hidden">
               <div className="no-scrollbar no-overscroll flex items-center gap-3 overflow-x-auto py-1 pl-1 pr-4">
                 {PROPERTIES.map((prop) => (
                   <div key={prop.name} className="shrink-0">
-                    <PropertyChip prop={prop} COLORS={COLORS} owner={propertyOwners[prop.name]} />
+                    <PropertyChip prop={prop} COLORS={colors} owner={propertyOwners[prop.name]} />
                   </div>
                 ))}
               </div>
-              <div className="pointer-events-none absolute left-0 top-0 h-full w-1.5 bg-gradient-to-r from-white to-transparent" />
-              <div className="pointer-events-none absolute right-0 top-0 h-full w-2 bg-gradient-to-l from-white to-transparent" />
+              <div className="pointer-events-none absolute left-0 top-0 h-full w-1.5 bg-gradient-to-r from-surface to-transparent" />
+              <div className="pointer-events-none absolute right-0 top-0 h-full w-2 bg-gradient-to-l from-surface to-transparent" />
             </div>
           </div>
         </section>
@@ -1119,7 +1124,7 @@ export default function MonopolyCashTracker() {
           {/* Players (order preserved; draggable to reorder) */}
           <section className="grid flex-1 grid-cols-1 gap-x-4 gap-y-3 md:grid-cols-2">
             {players.length === 0 ? (
-              <div className="col-span-1 rounded-xl bg-white p-6 text-center text-sm text-slate-500 ring-1 ring-slate-200 md:col-span-2">
+              <div className="col-span-1 rounded-xl bg-surface p-6 text-center text-sm text-slate-500 ring-1 ring-slate-200 md:col-span-2">
                 Add players to start a game!
               </div>
             ) : (
@@ -1131,13 +1136,16 @@ export default function MonopolyCashTracker() {
                   onDragOver={(e) => e.preventDefault()}
                   onDrop={() => handleDropOn(idx)}
                 >
+                  {p.out ? (
+                    <OutCard player={p} onRemove={() => removePlayer(p.id)} />
+                  ) : (
                   <PlayerCard
                     player={p}
                     selected={selectedId === p.id}
                     onSelect={() => setSelectedId(p.id)}
                     onRemove={() => removePlayer(p.id)}
-                    onAdjust={(delta, note) => adjustCash(p.id, delta, note)}
-                    onPayCenter={(amount, note) => contributeToCenter(p.id, amount, note)}
+                    onAdjust={(delta, note) => adjustByBanker(p.id, delta, note)}
+                    onPayCenter={(amount) => contributeToCenter(p.id, amount)}
                     onClaimCenter={() => claimCenterPot(p.id)}
                     onPassGo={() => adjustCash(p.id, +200, "Pass GO")}
                     onPurchase={(propName, price) => acquireProperty(p.id, propName, price)}
@@ -1151,8 +1159,9 @@ export default function MonopolyCashTracker() {
                     getProperty={getProperty}
                     getLevel={propertyLevel}
                     isMortgaged={isMortgaged}
-                    COLORS={COLORS}
+                    COLORS={colors}
                   />
+                  )}
                 </div>
               ))
             )}
@@ -1160,7 +1169,7 @@ export default function MonopolyCashTracker() {
 
           {/* Quick Dice + Bank */}
           <section className="space-y-4 lg:w-[320px]">
-            <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+            <div className="rounded-xl bg-surface p-4 shadow-sm ring-1 ring-slate-200">
               <h2 className="mb-3 text-lg font-semibold">Quick Dice Roll</h2>
               <button
                 className={`mx-auto flex h-20 w-48 items-center justify-center gap-6 rounded-xl bg-slate-100 transition hover:bg-slate-200 ${isRolling ? "animate-pulse" : ""}`}
@@ -1185,7 +1194,7 @@ export default function MonopolyCashTracker() {
                 }}
               >
                 {diceValues.map((value, idx) => (
-                  <span key={idx} className="grid h-14 w-14 place-content-center rounded-lg bg-white text-2xl font-bold shadow-inner">
+                  <span key={idx} className="grid h-14 w-14 place-content-center rounded-lg bg-surface text-2xl font-bold shadow-inner">
                     {value}
                   </span>
                 ))}
@@ -1194,7 +1203,7 @@ export default function MonopolyCashTracker() {
                 {diceTotal === null ? "Tap the dice to roll." : `Total: ${diceTotal}`}
               </div>
             </div>
-            <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+            <div className="rounded-xl bg-surface p-4 shadow-sm ring-1 ring-slate-200">
               <h2 className="mb-2 text-lg font-semibold">Center Pot</h2>
               <p className="text-xs text-slate-500">When deducting with “Pay to center”, funds collect here. Drag this chip to a player to pay it out.</p>
               <div
@@ -1215,23 +1224,23 @@ export default function MonopolyCashTracker() {
                 <span className="text-lg text-slate-800">${centerPot.toLocaleString()}</span>
               </div>
             </div>
-            <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200 lg:hidden">
+            <div className="rounded-xl bg-surface p-4 shadow-sm ring-1 ring-slate-200 lg:hidden">
               <h2 className="mb-3 text-lg font-semibold">Bank — Properties</h2>
               <div className="grid grid-cols-1 gap-3 max-h-[420px] overflow-auto pr-3">
                 {PROPERTIES.map((prop) => (
-                  <PropertyChip key={prop.name} prop={prop} COLORS={COLORS} owner={propertyOwners[prop.name]} />
+                  <PropertyChip key={prop.name} prop={prop} COLORS={colors} owner={propertyOwners[prop.name]} />
                 ))}
               </div>
             </div>
 
             {false && (
-              <div className="rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+              <div className="rounded-xl bg-surface p-4 shadow-sm ring-1 ring-slate-200">
                 <h2 className="mb-2 text-lg font-semibold">Custom Price Chip</h2>
                 <div className="flex gap-2">
                   <input
                     type="number"
                     placeholder="Amount"
-                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+                    className="w-full rounded-md border border-slate-300 bg-surface px-3 py-2"
                     value={newCustom}
                     onChange={(e) => setNewCustom(e.target.value)}
                     onKeyDown={(e) => {
@@ -1266,11 +1275,11 @@ export default function MonopolyCashTracker() {
             )}
 
             {/* Paying Rent */}
-            <div className="relative rounded-xl bg-white p-4 shadow-sm ring-1 ring-slate-200">
+            <div className="relative rounded-xl bg-surface p-4 shadow-sm ring-1 ring-slate-200">
               <h2 className="mb-3 text-lg font-semibold">Paying Rent</h2>
               {/* tiny dice input in the corner */}
               <div className="absolute right-3 top-3">
-                <input type="number" min={0} className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs" value={rentForm.diceTotal}
+                <input type="number" min={0} className="w-16 rounded-md border border-slate-300 bg-surface px-2 py-1 text-xs" value={rentForm.diceTotal}
                   onChange={(e) => setRentForm({ ...rentForm, diceTotal: (e.target as HTMLInputElement).value })} placeholder="dice" />
               </div>
 
@@ -1278,19 +1287,19 @@ export default function MonopolyCashTracker() {
                 <div>
                   <label className="block text-sm font-medium text-slate-700">Player landed</label>
                   <select
-                    className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                    className="mt-1 w-full rounded-md border border-slate-300 bg-surface px-3 py-2 text-sm"
                     value={rentForm.playerId}
                     onChange={(e) => setRentForm({ ...rentForm, playerId: e.target.value })}
                   >
                     <option value="">Select player</option>
-                    {players.map((p) => (
+                    {inGame.map((p) => (
                       <option key={p.id} value={p.id}>{p.name}</option>
                     ))}
                   </select>
                 </div>
                 <div>
                   <label className="block text-sm font-medium text-slate-700">Landed on property</label>
-                  <input list="prop-names" className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2" value={rentForm.property}
+                  <input list="prop-names" className="mt-1 w-full rounded-md border border-slate-300 bg-surface px-3 py-2" value={rentForm.property}
                     onChange={(e) => setRentForm({ ...rentForm, property: (e.target as HTMLInputElement).value })} placeholder="Start typing property" />
                   <datalist id="prop-names">
                     {PROPERTIES.map((p) => (
@@ -1304,27 +1313,19 @@ export default function MonopolyCashTracker() {
                 <button
                   className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-semibold text-white hover:bg-emerald-700"
                   onClick={() => {
-                    const player = getPlayer(rentForm.playerId);
-                    const prop = getProperty(rentForm.property);
-                    if (!player || !prop) return alert("Pick a valid player and property.");
-                    const owner = getOwnerOf(prop.name);
-                    if (!owner) return alert("Property is unowned.");
-                    if (owner.id === player.id) return alert("They own this property—no rent.");
-                    if (isMortgaged(prop.name)) return alert("Property is mortgaged—no rent.");
-                    const rent = calcRent(prop.name, owner, parseInt(rentForm.diceTotal || "0", 10));
-                    transfer(player.id, owner.id, rent, `Rent for ${prop.name}`);
+                    payRent(rentForm.playerId, rentForm.property, parseInt(rentForm.diceTotal || "0", 10));
                   }}
                 >
                   Pay Rent
                 </button>
-                <button className="rounded-lg bg-white px-4 py-2 text-sm font-medium ring-1 ring-slate-200 hover:bg-slate-50" onClick={() => setRentForm({ playerId: "", property: "", diceTotal: "" })}>
+                <button className="rounded-lg bg-surface px-4 py-2 text-sm font-medium ring-1 ring-slate-200 hover:bg-slate-50" onClick={() => setRentForm({ playerId: "", property: "", diceTotal: "" })}>
                   Clear
                 </button>
               </div>
             </div>
 
             {/* Trade Panel */}
-            <div className={`rounded-xl bg-white shadow-sm ring-1 ring-slate-200 ${tradeOpen ? "p-4" : "p-3"}`}>
+            <div className={`rounded-xl bg-surface shadow-sm ring-1 ring-slate-200 ${tradeOpen ? "p-4" : "p-3"}`}>
               {tradeOpen ? (
                 <div className="flex items-center justify-between">
                   <div className="text-left text-lg font-semibold">Trade</div>
@@ -1344,12 +1345,12 @@ export default function MonopolyCashTracker() {
                     <div className="flex flex-col sm:w-40">
                       <label className="text-xs font-semibold uppercase text-slate-500">From</label>
                       <select
-                        className="mt-1 truncate rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                        className="mt-1 truncate rounded-md border border-slate-300 bg-surface px-3 py-2 text-sm"
                         value={tradeForm.fromId}
                         onChange={(e) => setTradeForm((f) => ({ ...f, fromId: e.target.value, props: [] }))}
                       >
                         <option value="">Select player</option>
-                        {players.map((p) => (
+                        {inGame.map((p) => (
                           <option key={p.id} value={p.id}>{p.name}</option>
                         ))}
                       </select>
@@ -1357,12 +1358,12 @@ export default function MonopolyCashTracker() {
                     <div className="flex flex-col sm:w-40">
                       <label className="text-xs font-semibold uppercase text-slate-500">To</label>
                       <select
-                        className="mt-1 truncate rounded-md border border-slate-300 bg-white px-3 py-2 text-sm"
+                        className="mt-1 truncate rounded-md border border-slate-300 bg-surface px-3 py-2 text-sm"
                         value={tradeForm.toId}
                         onChange={(e) => setTradeForm((f) => ({ ...f, toId: e.target.value }))}
                       >
                         <option value="">Select player</option>
-                        {players.map((p) => (
+                        {inGame.map((p) => (
                           <option key={p.id} value={p.id}>{p.name}</option>
                         ))}
                       </select>
@@ -1415,7 +1416,7 @@ export default function MonopolyCashTracker() {
                       <input
                         type="number"
                         min={0}
-                        className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+                        className="mt-1 w-full rounded-md border border-slate-300 bg-surface px-3 py-2"
                         value={tradeForm.cash}
                         onChange={(e) => setTradeForm((f) => ({ ...f, cash: e.target.value }))}
                       />
@@ -1473,7 +1474,7 @@ export default function MonopolyCashTracker() {
                         <input
                           type="number"
                           min={0}
-                          className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+                          className="mt-1 w-full rounded-md border border-slate-300 bg-surface px-3 py-2"
                           value={tradeForm.exchangeCash}
                           onChange={(e) => setTradeForm((f) => ({ ...f, exchangeCash: e.target.value }))}
                         />
@@ -1521,7 +1522,7 @@ function PropertyChip({ prop, COLORS, owner }: { prop: any; COLORS: any; owner?:
     <div
       draggable={!isOwned}
       onDragStart={handleDragStart}
-      className={`select-none rounded-md bg-white px-2.5 py-1.5 text-sm ring-1 ring-slate-200 flex items-center justify-between gap-2.5 ${
+      className={`select-none rounded-md bg-surface px-2.5 py-1.5 text-sm ring-1 ring-slate-200 flex items-center justify-between gap-2.5 ${
         isOwned ? "cursor-not-allowed opacity-40" : "cursor-grab active:cursor-grabbing"
       }`}
       style={{ boxShadow: `inset 0 0 0 2px ${color.hex}30, 0 0 10px 1px ${color.hex}40` }}
@@ -1565,6 +1566,20 @@ function TinyHouses({ level, colorHex }: { level: number; colorHex: string }) {
 }
 
 // ===== Player Card =====
+function OutCard({ player, onRemove }: { player: Player; onRemove: () => void }) {
+  return (
+    <div className="flex items-center justify-between rounded-xl bg-surface p-4 shadow-sm ring-2 ring-slate-200">
+      <div>
+        <div className="text-sm uppercase tracking-wide text-slate-400">Out of the game</div>
+        <div className="text-xl font-semibold text-slate-400">{player.name}</div>
+      </div>
+      <button className="rounded-md bg-surface px-2 py-1 text-xs font-medium text-rose-600 ring-1 ring-rose-200 hover:bg-rose-50" onClick={onRemove}>
+        Remove
+      </button>
+    </div>
+  );
+}
+
 function PlayerCard({
   player,
   selected,
@@ -1592,7 +1607,7 @@ function PlayerCard({
   onSelect: () => void;
   onRemove: () => void;
   onAdjust: (delta: number, note?: string) => void;
-  onPayCenter: (amount: number, note?: string) => void;
+  onPayCenter: (amount: number) => void;
   onClaimCenter: () => void;
   onPassGo: () => void;
   onPurchase: (propName: string, price: number) => void;
@@ -1618,13 +1633,13 @@ function PlayerCard({
   )) as ColorKey[];
 
   const performAdjust = (delta: number, note?: string) => {
-    if (payCenterToggle && delta < 0) onPayCenter(-delta, note);
+    if (payCenterToggle && delta < 0) onPayCenter(-delta);
     else onAdjust(delta, note);
   };
 
   return (
     <div
-      className={`rounded-xl bg-white p-4 shadow-sm ring-2 transition ${
+      className={`rounded-xl bg-surface p-4 shadow-sm ring-2 transition ${
         dragOver ? "ring-blue-400" : selected ? "ring-blue-300" : "ring-slate-200"
       }`}
       onClick={onSelect}
@@ -1667,7 +1682,7 @@ function PlayerCard({
             +$200 GO
           </button>
           <button
-            className="rounded-md bg-white px-2 py-1 text-xs font-medium text-rose-600 ring-1 ring-rose-200 hover:bg-rose-50"
+            className="rounded-md bg-surface px-2 py-1 text-xs font-medium text-rose-600 ring-1 ring-rose-200 hover:bg-rose-50"
             onClick={(e) => {
               e.stopPropagation();
               onRemove();
@@ -1713,7 +1728,7 @@ function PlayerCard({
             const mort = isMortgaged(name);
             const glow = full ? { boxShadow: `0 0 0 1px ${color.hex}, 0 0 10px 1px ${color.hex}66` } : {};
             return (
-              <div key={name} className="flex items-center justify-between gap-2 rounded-md bg-white px-2 py-1 text-xs ring-1 ring-slate-200" style={{ color: color.hex, ...glow }}>
+              <div key={name} className="flex items-center justify-between gap-2 rounded-md bg-surface px-2 py-1 text-xs ring-1 ring-slate-200" style={{ color: color.hex, ...glow }}>
                 <div className="min-w-0 flex-1 truncate text-slate-800" style={{ color: color.hex }}>
                   {name}
                   {mort && <span className="ml-2 rounded bg-slate-200 px-1 py-0.5 text-[10px] uppercase text-slate-700">MORTGAGED</span>}
@@ -1791,7 +1806,7 @@ function PlayerCard({
           <input
             type="number"
             min={1}
-            className="mt-1 w-full rounded-md border border-slate-300 bg-white px-3 py-2"
+            className="mt-1 w-full rounded-md border border-slate-300 bg-surface px-3 py-2"
             value={custom}
             onChange={(e) => setCustom(e.target.value)}
             onKeyDown={(e) => {
@@ -1848,6 +1863,7 @@ function PlayerCard({
 function HistoryRow({ txn, players }: { txn: any; players: { id: string; name: string }[] }) {
   const playerName = (id?: string) => {
     if (id === "BANK") return "Bank";
+    if (id === CENTER) return "Center pot";
     return players.find((p) => p.id === id)?.name ?? "?";
   };
   const time = new Date(txn.ts).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -1877,6 +1893,11 @@ function HistoryRow({ txn, players }: { txn: any; players: { id: string; name: s
       break;
     case "unmortgage":
       text = `${time} · ${playerName(txn.playerId)} unmortgaged ${txn.propertyName} (−$${txn.amount})`;
+      break;
+    case "bankrupt":
+      text = txn.toId === BANK || txn.toId === CENTER
+        ? `${time} · ${txn.note} is out. $${txn.amount} went to the ${txn.toId === CENTER ? "center pot" : "bank"} and ${txn.properties?.length ?? 0} properties are for sale again`
+        : `${time} · ${txn.note} is out. ${playerName(txn.toId)} got $${txn.amount} and ${txn.properties?.length ?? 0} properties${txn.interest ? `, and paid the bank $${txn.interest} on the mortgages` : ""}`;
       break;
     case "set-start":
       text = `${time} · Set starting cash to $${txn.amount}`;
