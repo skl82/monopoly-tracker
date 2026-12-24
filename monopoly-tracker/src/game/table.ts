@@ -4,21 +4,19 @@
 
 import {
   COLORS,
-  build,
-  buildAcrossSet,
+  changeHouses,
   getProperty,
   goBankrupt,
   isMortgaged,
   money,
   mortgage,
   ownerOf,
+  ownsFullSet,
   payPlayer,
   playerById,
   rentFor,
-  sell,
   unmortgage,
   unmortgageCost,
-  unmortgageProblem,
   type ColorKey,
   type GameState,
   type Outcome,
@@ -39,16 +37,20 @@ export type RentRequest = {
   amount: number;
 };
 
-/** A player asking the bank to lift a mortgage. The banker decides. */
-export type LiftRequest = { id: string; playerId: string; property: string };
+/** Something a player asks the bank for. The banker decides, and nothing changes until then. */
+export type BankRequest = { id: string; playerId: string } & (
+  | { kind: "lift"; property: string }
+  /** Above 0 buys that many houses for the set, below 0 sells them back. */
+  | { kind: "houses"; color: ColorKey; count: number }
+);
 
-export type Table = { game: GameState; requests: RentRequest[]; lifts: LiftRequest[] };
+export type Table = { game: GameState; requests: RentRequest[]; bank: BankRequest[] };
 
 export type PhoneAction =
   | { do: "rent"; payerId: string; property: string; dice?: number }
   | { do: "pay" | "refuse" | "cancel" | "bust"; requestId: string }
-  | { do: "build" | "sell" | "mortgage" | "unmortgage"; property: string }
-  | { do: "buildSet"; color: ColorKey };
+  | { do: "mortgage" | "unmortgage"; property: string }
+  | { do: "houses"; color: ColorKey; count: number };
 
 export type Note = { playerId: string; text: string };
 export type TableOutcome = { ok: true; table: Table; txns: Txn[]; notes: Note[] } | { ok: false; reason: string };
@@ -71,13 +73,11 @@ export function parseAction(raw: unknown): PhoneAction | null {
     case "cancel":
     case "bust":
       return isText(a.requestId) ? { do: a.do, requestId: a.requestId } : null;
-    case "build":
-    case "sell":
     case "mortgage":
     case "unmortgage":
       return isText(a.property) ? { do: a.do, property: a.property } : null;
-    case "buildSet":
-      return isText(a.color) && Object.hasOwn(COLORS, a.color) ? { do: "buildSet", color: a.color as ColorKey } : null;
+    case "houses":
+      return isText(a.color) && Object.hasOwn(COLORS, a.color) && typeof a.count === "number" ? { do: "houses", color: a.color as ColorKey, count: a.count } : null;
     default:
       return null;
   }
@@ -87,7 +87,7 @@ const no = (reason: string): TableOutcome => ({ ok: false, reason });
 
 /** Runs one action as `playerId`. */
 export function act(table: Table, playerId: string, action: PhoneAction): TableOutcome {
-  const { game, requests, lifts } = table;
+  const { game, requests, bank } = table;
   const me = playerById(game, playerId);
   if (!me) return no("You're not in this game any more.");
   if (me.out) return no("You're out of the game.");
@@ -95,23 +95,24 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
   const move = (outcome: Outcome): TableOutcome =>
     outcome.ok ? { ok: true, table: { ...table, game: outcome.game }, txns: outcome.txns, notes: [] } : outcome;
 
+  // Phones only ask the bank. Nothing changes until the banker approves it with answerBank.
+  const ask = (request: BankRequest, about: string): TableOutcome => {
+    const tried = tryBank(game, request);
+    if (!tried.ok) return tried;
+    const open = openBank(table);
+    const same = (b: BankRequest) =>
+      b.kind === "lift" ? request.kind === "lift" && b.property === request.property : request.kind === "houses" && b.color === request.color;
+    if (open.some(same)) return no(`You've already asked the bank about ${about}.`);
+    return { ok: true, table: { ...table, bank: [...open, request] }, txns: [], notes: [] };
+  };
+
   switch (action.do) {
-    case "build":
-      return move(build(game, playerId, action.property));
-    case "sell":
-      return move(sell(game, playerId, action.property));
     case "mortgage":
       return move(mortgage(game, playerId, action.property));
-    case "unmortgage": {
-      // Phones only ask. Nothing changes until the banker approves it with answerLift.
-      const problem = unmortgageProblem(game, playerId, action.property);
-      if (problem) return no(problem);
-      if (openLifts(table).some((l) => l.property === action.property)) return no(`You've already asked the bank about ${action.property}.`);
-      const lift: LiftRequest = { id: crypto.randomUUID(), playerId, property: action.property };
-      return { ok: true, table: { ...table, lifts: [...openLifts(table), lift] }, txns: [], notes: [] };
-    }
-    case "buildSet":
-      return move(buildAcrossSet(game, playerId, action.color));
+    case "unmortgage":
+      return ask({ id: crypto.randomUUID(), playerId, kind: "lift", property: action.property }, action.property);
+    case "houses":
+      return ask({ id: crypto.randomUUID(), playerId, kind: "houses", color: action.color, count: action.count }, `${COLORS[action.color].label} houses`);
 
     case "rent": {
       const prop = getProperty(action.property);
@@ -139,8 +140,8 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
     }
 
     case "cancel": {
-      if (lifts.some((l) => l.id === action.requestId && l.playerId === playerId))
-        return { ok: true, table: { ...table, lifts: lifts.filter((l) => l.id !== action.requestId) }, txns: [], notes: [] };
+      if (bank.some((b) => b.id === action.requestId && b.playerId === playerId))
+        return { ok: true, table: { ...table, bank: bank.filter((b) => b.id !== action.requestId) }, txns: [], notes: [] };
       const request = requests.find((r) => r.id === action.requestId && r.ownerId === playerId);
       if (!request) return no("That request is already settled.");
       return { ok: true, table: { ...table, requests: requests.filter((r) => r !== request) }, txns: [], notes: [] };
@@ -183,25 +184,43 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
   }
 }
 
-/** Requests that still make sense. One goes away by itself if the mortgage is lifted some other way or the property changes hands. */
-export const openLifts = ({ game, lifts }: Table) =>
-  lifts.filter((l) => ownerOf(game, l.property)?.id === l.playerId && isMortgaged(game, l.property));
+/** Bank requests that still make sense. One goes away by itself if the property changes hands or the mortgage is lifted some other way. */
+export const openBank = ({ game, bank }: Table) =>
+  bank.filter((b) => {
+    if (b.kind === "lift") return ownerOf(game, b.property)?.id === b.playerId && isMortgaged(game, b.property);
+    const player = playerById(game, b.playerId);
+    return !!player && !player.out && ownsFullSet(player, b.color);
+  });
 
-/** The banker's answer to a request to lift a mortgage. */
-export function answerLift(table: Table, id: string, approve: boolean): TableOutcome {
-  const lift = openLifts(table).find((l) => l.id === id);
-  if (!lift) return no("That request is already settled.");
-  const { playerId, property } = lift;
-  const lifts = table.lifts.filter((l) => l.id !== id);
-  if (!approve) return { ok: true, table: { ...table, lifts }, txns: [], notes: [{ playerId, text: `The banker said no to lifting the mortgage on ${property}.` }] };
-  const lifted = unmortgage(table.game, playerId, property);
-  if (!lifted.ok) return lifted;
-  return {
-    ok: true,
-    table: { ...table, game: lifted.game, lifts },
-    txns: lifted.txns,
-    notes: [{ playerId, text: `The mortgage on ${property} is lifted. You paid the bank ${money(unmortgageCost(property))}.` }],
-  };
+/** What approving would do right now, or why it can't be done. */
+export const tryBank = (game: GameState, b: BankRequest): Outcome =>
+  b.kind === "lift" ? unmortgage(game, b.playerId, b.property) : changeHouses(game, b.playerId, b.color, b.count);
+
+/** For example "3 Light Blue houses". */
+export const housesText = (color: ColorKey, count: number) => `${Math.abs(count)} ${COLORS[color].label} ${Math.abs(count) === 1 ? "house" : "houses"}`;
+
+/** What the bank is paid for that many houses, or pays for them when they're sold back. */
+export const housesPrice = (color: ColorKey, count: number) =>
+  count > 0 ? count * (COLORS[color].houseCost ?? 0) : -count * Math.floor((COLORS[color].houseCost ?? 0) / 2);
+
+/** The banker's answer to a bank request. */
+export function answerBank(table: Table, id: string, approve: boolean): TableOutcome {
+  const request = openBank(table).find((b) => b.id === id);
+  if (!request) return no("That request is already settled.");
+  const { playerId } = request;
+  const bank = table.bank.filter((b) => b.id !== id);
+  const note = (text: string): Note[] => [{ playerId, text }];
+  if (!approve) {
+    const what = request.kind === "lift" ? `lifting the mortgage on ${request.property}` : `${request.count > 0 ? "buying" : "selling"} ${housesText(request.color, request.count)}`;
+    return { ok: true, table: { ...table, bank }, txns: [], notes: note(`The banker said no to ${what}.`) };
+  }
+  const done = tryBank(table.game, request);
+  if (!done.ok) return done;
+  const said =
+    request.kind === "lift"
+      ? `The mortgage on ${request.property} is lifted. You paid the bank ${money(unmortgageCost(request.property))}.`
+      : `You ${request.count > 0 ? "bought" : "sold"} ${housesText(request.color, request.count)} for ${money(housesPrice(request.color, request.count))}.`;
+  return { ok: true, table: { ...table, game: done.game, bank }, txns: done.txns, notes: note(said) };
 }
 
 /** Drops requests to or from a player who has left the game. */
@@ -217,7 +236,7 @@ export type PhoneView = {
   evenBuildEnforced: boolean;
   owe: RentRequest[];
   asked: RentRequest[];
-  lifts: LiftRequest[];
+  bank: BankRequest[];
   history: HistoryLine[];
 };
 
@@ -269,7 +288,7 @@ export function viewFor(table: Table, playerId: string, history: Txn[] = []): Ph
     evenBuildEnforced: game.evenBuildEnforced,
     owe: requests.filter((r) => r.payerId === playerId),
     asked: requests.filter((r) => r.ownerId === playerId),
-    lifts: openLifts(table).filter((l) => l.playerId === playerId),
+    bank: openBank(table).filter((b) => b.playerId === playerId),
     history: historyFor(history, game.players, playerId),
   };
 }

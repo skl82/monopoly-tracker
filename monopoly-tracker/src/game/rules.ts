@@ -141,7 +141,7 @@ export const isMortgaged = (game: GameState, name: string) => !!game.mortgages[n
 export const ownsFullSet = (player: Player, color: ColorKey) =>
   player.properties.filter((name) => getProperty(name)?.color === color).length === COLORS[color].setSize;
 
-const setNames = (color: ColorKey) => PROPERTIES.filter((p) => p.color === color).map((p) => p.name);
+export const setNames = (color: ColorKey) => PROPERTIES.filter((p) => p.color === color).map((p) => p.name);
 
 // ===== Prices =====
 export const mortgageValue = (name: string) => Math.floor((getProperty(name)?.price || 0) / 2);
@@ -257,6 +257,53 @@ export function sell(game: GameState, playerId: string, name: string): Outcome {
       txn({ kind: "sell", playerId, propertyName: name, newLevel: level - 1 }),
     ],
   };
+}
+
+/**
+ * Where houses go when a player buys (count above 0) or sells (below 0) that many across a set, one at a time,
+ * keeping it even. Leftover houses go on the dearest property and come off the cheapest.
+ * Phones run this for their preview. It makes no history entries, because crypto.randomUUID is
+ * missing on plain http pages, such as a phone on the dev server.
+ */
+export function planHouses(game: GameState, playerId: string, color: ColorKey, count: number): { ok: true; order: string[]; levels: Record<string, number> } | { ok: false; reason: string } {
+  const no = (reason: string) => ({ ok: false as const, reason });
+  if (!Number.isInteger(count) || count === 0 || Math.abs(count) > 15) return no("Pick how many houses.");
+  const player = playerById(game, playerId);
+  if (!player) return no("That player isn't in this game.");
+  const { label, houseCost } = COLORS[color];
+  if (!houseCost) return no("Houses only go on color properties.");
+  if (!ownsFullSet(player, color)) return no(`Own the full ${label} set first.`);
+  const names = setNames(color);
+  const mortgaged = names.find((n) => isMortgaged(game, n));
+  if (count > 0 && mortgaged) return no(`Unmortgage ${mortgaged} before building in this set.`);
+  const standing = names.reduce((sum, n) => sum + levelOf(game, n), 0);
+  if (count > names.length * 5 - standing) return no(`The ${label} set doesn't have room for that many.`);
+  if (-count > standing) return no(`There aren't that many houses on the ${label} set.`);
+  if (count * houseCost > player.cash) return no(`That costs ${money(count * houseCost)} and ${player.name} has ${money(player.cash)}.`);
+  const levels = { ...game.levels };
+  const order: string[] = [];
+  for (let i = 0; i < Math.abs(count); i++) {
+    const now = names.map((n) => levels[n] || 0);
+    const name = count > 0 ? names[now.lastIndexOf(Math.min(...now))] : names[now.indexOf(Math.max(...now))];
+    levels[name] = (levels[name] || 0) + Math.sign(count);
+    order.push(name);
+  }
+  return { ok: true, order, levels };
+}
+
+/** Buys or sells houses across a set as planned above. All of it happens, or none. */
+export function changeHouses(game: GameState, playerId: string, color: ColorKey, count: number): Outcome {
+  const plan = planHouses(game, playerId, color, count);
+  if (!plan.ok) return plan;
+  let now = game;
+  const txns: Txn[] = [];
+  for (const name of plan.order) {
+    const step = count > 0 ? build(now, playerId, name) : sell(now, playerId, name);
+    if (!step.ok) return step;
+    now = step.game;
+    txns.push(...step.txns);
+  }
+  return { ok: true, game: now, txns };
 }
 
 export function mortgage(game: GameState, playerId: string, name: string): Outcome {

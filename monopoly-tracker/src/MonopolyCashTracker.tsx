@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { db, type SavedGame } from "./db";
 import * as rules from "./game/rules.ts";
 import { COLORS, PROPERTIES, getProperty, ownsFullSet, type ColorKey, type Outcome, type Player, type Txn } from "./game/rules.ts";
-import { act, answerLift, viewFor, withoutPlayer, type LiftRequest, type PhoneAction, type RentRequest, type Table, type TableOutcome } from "./game/table.ts";
+import { act, answerBank, viewFor, withoutPlayer, type BankRequest, type PhoneAction, type RentRequest, type Table, type TableOutcome } from "./game/table.ts";
 import DeviceToggle from "./phone/DeviceToggle";
 import PhonesPanel from "./phone/PhonesPanel";
 import Requests from "./phone/Requests";
@@ -88,8 +88,8 @@ export default function MonopolyCashTracker() {
 
   // Rent that players have asked for from their phones and nobody has answered yet
   const [requests, setRequests] = useState<RentRequest[]>([]);
-  // Mortgages that players have asked the bank to lift
-  const [lifts, setLifts] = useState<LiftRequest[]>([]);
+  // Mortgages to lift and houses to buy or sell, waiting for the banker
+  const [bankAsks, setBankAsks] = useState<BankRequest[]>([]);
   const [phonesOpen, setPhonesOpen] = useState(false);
 
   const denominations = [1, 5, 10, 20, 50, 100, 500];
@@ -215,10 +215,10 @@ export default function MonopolyCashTracker() {
   // ===== Shared rules =====
   // The rules in game/rules.ts take the whole game and return the next one. The ref holds the
   // newest game, so two phone messages that land before a re-render don't work from the same copy.
-  const tableRef = useRef<Table>({ game: { players: [], levels: {}, mortgages: {}, evenBuildEnforced: true }, requests: [], lifts: [] });
+  const tableRef = useRef<Table>({ game: { players: [], levels: {}, mortgages: {}, evenBuildEnforced: true }, requests: [], bank: [] });
   useLayoutEffect(() => {
-    tableRef.current = { game: { players, levels, mortgages, evenBuildEnforced }, requests, lifts };
-  }, [players, levels, mortgages, evenBuildEnforced, requests, lifts]);
+    tableRef.current = { game: { players, levels, mortgages, evenBuildEnforced }, requests, bank: bankAsks };
+  }, [players, levels, mortgages, evenBuildEnforced, requests, bankAsks]);
 
   const commit = useCallback((table: Table, txns: Txn[]) => {
     tableRef.current = table;
@@ -226,7 +226,7 @@ export default function MonopolyCashTracker() {
     setLevels(table.game.levels);
     setMortgages(table.game.mortgages);
     setRequests(table.requests);
-    setLifts(table.lifts);
+    setBankAsks(table.bank);
     if (txns.length === 0) return;
     setHistory((h) => [...[...txns].reverse(), ...h]);
     setRedoStack([]);
@@ -261,7 +261,7 @@ export default function MonopolyCashTracker() {
   const { refresh: refreshPhones } = phones;
   useEffect(() => {
     refreshPhones();
-  }, [refreshPhones, players, levels, mortgages, evenBuildEnforced, requests, lifts, history]);
+  }, [refreshPhones, players, levels, mortgages, evenBuildEnforced, requests, bankAsks, history]);
 
   const addPlayer = (name: string) => {
     if (!name.trim()) return;
@@ -298,7 +298,7 @@ export default function MonopolyCashTracker() {
     setMortgages({});
     setCenterPot(0);
     setRequests([]);
-    setLifts([]);
+    setBankAsks([]);
     phones.setOn(false);
     pushHistory({ id: crypto.randomUUID(), ts: Date.now(), kind: "reset", note: "New game" });
   };
@@ -400,7 +400,7 @@ export default function MonopolyCashTracker() {
       setEvenBuildEnforced(data.evenBuildEnforced ?? true);
       setCenterPot(data.centerPot ?? 0);
       setRequests([]);
-    setLifts([]);
+    setBankAsks([]);
     } catch (e) {
       console.error("Load failed", e);
       alert("Could not load saved game.");
@@ -1038,13 +1038,13 @@ export default function MonopolyCashTracker() {
         {phonesOpen && phones.on && <PhonesPanel players={inGame} phones={phones} onClose={() => setPhonesOpen(false)} />}
 
         <Requests
-          table={{ game: { players, levels, mortgages, evenBuildEnforced }, requests, lifts }}
+          table={{ game: { players, levels, mortgages, evenBuildEnforced }, requests, bank: bankAsks }}
           onPay={(r) => {
             const outcome = runAs(r.payerId, { do: "pay", requestId: r.id });
             if (!outcome.ok) alert(outcome.reason);
           }}
-          onLift={(l, approve) => {
-            const outcome = settle(answerLift(tableRef.current, l.id, approve));
+          onBank={(b, approve) => {
+            const outcome = settle(answerBank(tableRef.current, b.id, approve));
             if (!outcome.ok) alert(outcome.reason);
           }}
           onDismiss={(r) => runAs(r.payerId, { do: "refuse", requestId: r.id })}
