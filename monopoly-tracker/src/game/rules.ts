@@ -9,6 +9,8 @@ export type Player = {
   properties: string[];
   /** Set once a player can't cover a debt. Absent in older saves, which means still in. */
   out?: boolean;
+  /** Set while in jail: how many turns they've rolled there without doubles, 0 to 2. */
+  jail?: number;
 };
 
 /** Stand in for a player's id in history: the bank, and the center pot. */
@@ -31,7 +33,8 @@ export type Txn = {
     | "sell"
     | "mortgage"
     | "unmortgage"
-    | "bankrupt";
+    | "bankrupt"
+    | "jail";
   amount?: number;
   fromId?: string;
   toId?: string;
@@ -39,9 +42,14 @@ export type Txn = {
   propertyName?: string;
   newLevel?: number;
   note?: string;
-  /** bankrupt only: what passed to the creditor, and the 10% they paid the bank on mortgages. */
+  /**
+   * bankrupt only: what passed to the creditor. Games from before takeovers were settled separately
+   * also have the 10% the creditor paid on mortgages here.
+   */
   properties?: string[];
   interest?: number;
+  /** jail only: turns rolled there without doubles. Absent when they get out. */
+  jail?: number;
 };
 
 export type ColorKey =
@@ -411,6 +419,46 @@ export function unmortgage(game: GameState, playerId: string, name: string): Out
   };
 }
 
+/** Buys a property nobody owns from the bank. */
+export function buy(game: GameState, playerId: string, name: string): Outcome {
+  const player = playerById(game, playerId);
+  const prop = getProperty(name);
+  if (!player || !prop) return no("Pick a player and a property.");
+  if (player.out) return no(`${player.name} is out of the game.`);
+  const owner = ownerOf(game, name);
+  if (owner) return no(`${name} is already owned by ${owner.name}.`);
+  if (player.cash < prop.price) return no(`${player.name} can't buy ${name}. It costs ${money(prop.price)} and they have ${money(player.cash)}.`);
+  const paid = withCash(game, playerId, -prop.price);
+  return {
+    ok: true,
+    game: {
+      ...paid,
+      players: paid.players.map((p) => (p.id === playerId ? { ...p, properties: [...p.properties, name] } : p)),
+      levels: { ...game.levels, [name]: 0 },
+      mortgages: { ...game.mortgages, [name]: false },
+    },
+    txns: [
+      txn({ kind: "transfer", fromId: playerId, toId: BANK, amount: prop.price, note: `Purchased ${name}` }),
+      txn({ kind: "acquire", playerId, propertyName: name, amount: prop.price }),
+    ],
+  };
+}
+
+// ===== Jail =====
+export const JAIL_FINE = 50;
+/** The fine has to be paid if the third roll isn't doubles either. */
+export const JAIL_ROLLS = 3;
+
+/** Puts a player in jail, counts a roll there, or lets them out when `jail` is undefined. */
+export function setJail(game: GameState, playerId: string, jail: number | undefined, note: string): Step {
+  return { game: replayJail(game, playerId, jail), txns: [txn({ kind: "jail", playerId, jail, note })] };
+}
+
+export const replayJail = (game: GameState, playerId: string | undefined, jail: number | undefined): GameState => ({
+  ...game,
+  players: game.players.map((p) => (p.id === playerId ? { ...p, jail } : p)),
+});
+
 // ===== Rent =====
 /** How many in a group the player owns that can charge rent. Mortgaged ones don't raise the rent on the others. */
 export const earning = (game: GameState, player: Player, color: ColorKey) =>
@@ -439,6 +487,105 @@ export function mostTheyCanRaise(game: GameState, playerId: string): number {
     player.cash
   );
 }
+
+// ===== Raising money =====
+export type HouseSale = { color: ColorKey; changes: HouseChanges };
+/** One way to raise money. `on` means the plan uses it. */
+export type RaiseOption = { key: string; group: string; value: number; on: boolean } & ({ kind: "mortgage"; name: string } | ({ kind: "houses" } & HouseSale));
+export type RaisePlan = { options: RaiseOption[]; /** What the chosen ones bring in. */ raised: number; short: number; covers: boolean };
+
+/**
+ * The least painful way to get to `need` in cash, and everything else that could be used instead.
+ * Properties without a group come first, then parts of a group, then full sets, and houses last.
+ * `keep` is never touched and `use` always is. With `deep`, sets that sell their last house can be
+ * mortgaged in the same go, which only works when the houses are sold straight away.
+ */
+export function raisePlan(game: GameState, playerId: string, need: number, { keep = [], use = [], deep = false }: { keep?: string[]; use?: string[]; deep?: boolean } = {}): RaisePlan {
+  const player = playerById(game, playerId);
+  const short = Math.max(0, need - (player?.cash ?? 0));
+  if (!player) return { options: [], raised: 0, short, covers: false };
+  let now = game;
+  let raised = 0;
+  const options: RaiseOption[] = [];
+  const wanted = (key: string) => use.includes(key) || (raised < short && !keep.includes(key));
+  const built = (color: ColorKey) => setNames(color).some((n) => levelOf(game, n) > 0);
+  const colorOf = (name: string) => getProperty(name)!.color;
+  const free = player.properties.filter((n) => getProperty(n) && !isMortgaged(game, n));
+  const cheapestFirst = (names: string[]) => [...names].sort((a, b) => mortgageValue(a) - mortgageValue(b));
+
+  const offer = (names: string[], group: string) => {
+    for (const name of cheapestFirst(names)) {
+      const value = mortgageValue(name);
+      const on = wanted(name);
+      if (on) raised += value;
+      options.push({ kind: "mortgage", key: name, name, group, value, on });
+    }
+  };
+  const inGroup = (name: string) => player.properties.filter((n) => getProperty(n)?.color === colorOf(name)).length;
+  const bare = free.filter((n) => !built(colorOf(n)));
+  offer(bare.filter((n) => inGroup(n) === 1), "Single properties");
+  offer(bare.filter((n) => inGroup(n) > 1 && inGroup(n) < COLORS[colorOf(n)].setSize), "Part of a group");
+  offer(bare.filter((n) => inGroup(n) === COLORS[colorOf(n)].setSize), "Full groups");
+
+  const withHouses = (Object.keys(COLORS) as ColorKey[])
+    .filter((c) => COLORS[c].houseCost && ownsFullSet(player, c) && built(c))
+    .sort((a, b) => COLORS[a].houseCost! - COLORS[b].houseCost!);
+  for (const color of withHouses) {
+    const key = `houses:${color}`;
+    const each = Math.floor(COLORS[color].houseCost! / 2);
+    const total = setNames(color).reduce((sum, n) => sum + levelOf(game, n), 0);
+    const on = wanted(key);
+    // As few as cover it, or all of them.
+    let sale = { count: total, changes: spreadHouses(now, color, -total) };
+    for (let n = 1; on && n < total; n++) {
+      const changes = spreadHouses(now, color, -n);
+      if (raised + n * each < short || !planHouses(now, playerId, color, changes).ok) continue;
+      sale = { count: n, changes };
+      break;
+    }
+    options.push({ kind: "houses", key, color, changes: sale.changes, group: "Houses, sold back at half price", value: sale.count * each, on });
+    if (!on) continue;
+    raised += sale.count * each;
+    const levels = { ...now.levels };
+    for (const [name, n] of Object.entries(sale.changes)) levels[name] = (levels[name] ?? 0) + n;
+    now = { ...now, levels };
+    if (deep && sale.count === total) offer(free.filter((n) => colorOf(n) === color), `${COLORS[color].label}, once its houses are sold`);
+  }
+
+  // A big one picked later can make small ones picked earlier unnecessary.
+  for (const o of [...options].reverse()) {
+    if (o.kind !== "mortgage" || !o.on || use.includes(o.key) || raised - o.value < short) continue;
+    o.on = false;
+    raised -= o.value;
+  }
+  return { options, raised, short, covers: raised >= short };
+}
+
+/** Sells the houses, then mortgages the properties. All of it happens, or none. */
+export function raise(game: GameState, playerId: string, properties: string[], houses: HouseSale[] = []): Outcome {
+  let now = game;
+  const txns: Txn[] = [];
+  for (const { color, changes } of houses) {
+    if (totalHouses(changes) >= 0) return no("Pick houses to sell.");
+    const sold = changeHouses(now, playerId, color, changes);
+    if (!sold.ok) return sold;
+    now = sold.game;
+    txns.push(...sold.txns);
+  }
+  for (const name of properties) {
+    const done = mortgage(now, playerId, name);
+    if (!done.ok) return done;
+    now = done.game;
+    txns.push(...done.txns);
+  }
+  return { ok: true, game: now, txns };
+}
+
+/** What a plan's chosen options come to, in the shape `raise` takes. */
+export const chosen = ({ options }: RaisePlan) => ({
+  properties: options.flatMap((o) => (o.on && o.kind === "mortgage" ? [o.name] : [])),
+  houses: options.flatMap((o) => (o.on && o.kind === "houses" ? [{ color: o.color, changes: o.changes }] : [])),
+});
 
 // ===== Net worth =====
 export type Worth = { cash: number; properties: number; buildings: number; total: number };
@@ -494,9 +641,8 @@ export function payPlayer(game: GameState, fromId: string, toId: string, amount:
 /**
  * Out of the game, owing another player, the bank or the center pot. Follows the official rules:
  * - houses and hotels go back to the bank at half price, and that cash goes to the creditor;
- * - the creditor gets all cash and every property, and mortgaged ones stay mortgaged;
- * - the creditor pays the bank 10% interest on each mortgaged property they receive
- *   (capped at the cash they have, so nobody goes below zero);
+ * - the creditor gets all cash and every property, and mortgaged ones stay mortgaged. What they owe the
+ *   bank on those is settled right after, in table.ts;
  * - owing the bank or the pot, the cash goes there and every property returns to the bank, free of its mortgage.
  */
 export function goBankrupt(game: GameState, playerId: string, creditorId: string, debt: number): Outcome {
@@ -509,15 +655,12 @@ export function goBankrupt(game: GameState, playerId: string, creditorId: string
   if (most >= debt) return no(`${player.name} can still raise ${money(most)}, which covers ${money(debt)}.`);
 
   const handedOver = player.cash + player.properties.reduce((sum, n) => sum + levelOf(game, n) * houseRefund(n), 0);
-  const interestDue = player.properties.filter((n) => isMortgaged(game, n)).reduce((sum, n) => sum + mortgageInterest(n), 0);
-  const interest = creditor ? Math.min(interestDue, creditor.cash + handedOver) : 0;
   const event = txn({
     kind: "bankrupt",
     playerId,
     toId: creditorId,
     amount: handedOver,
     properties: [...player.properties],
-    interest,
     note: player.name,
   });
   return { ok: true, game: replayBankrupt(game, event), txns: [event] };
@@ -535,7 +678,7 @@ export function replayBankrupt(game: GameState, t: Txn): GameState {
     levels,
     mortgages,
     players: game.players.map((p) => {
-      if (p.id === t.playerId) return { ...p, cash: 0, properties: [], out: true };
+      if (p.id === t.playerId) return { ...p, cash: 0, properties: [], out: true, jail: undefined };
       if (p.id === t.toId)
         return {
           ...p,

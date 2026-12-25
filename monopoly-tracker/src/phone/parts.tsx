@@ -1,6 +1,6 @@
 // Pieces the phone's windows share.
 
-export function Sheet({ title, note, color, onClose, children }: { title: string; note?: string; color?: string; onClose: () => void; children: React.ReactNode }) {
+export function Sheet({ title, note, color, footer, onClose, children }: { title: string; note?: string; color?: string; /** Stays in view under what scrolls. */ footer?: React.ReactNode; onClose: () => void; children: React.ReactNode }) {
   return (
     <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-4" onClick={onClose}>
       <div className="flex max-h-[92dvh] w-full max-w-xl flex-col rounded-t-[2rem] bg-[#2c2c2e] p-5 pb-8 sm:max-h-full sm:rounded-[2rem] sm:pb-5" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
@@ -15,6 +15,7 @@ export function Sheet({ title, note, color, onClose, children }: { title: string
           <button className="-mr-1 -mt-1 h-10 w-10 shrink-0 rounded-full bg-white/10 text-white/70" onClick={onClose} aria-label="Close">✕</button>
         </div>
         <div className="no-scrollbar min-h-0 overflow-y-auto overscroll-contain rounded-xl">{children}</div>
+        {footer && <div className="shrink-0 pt-3">{footer}</div>}
       </div>
     </div>
   );
@@ -30,9 +31,9 @@ export const Pips = ({ level }: { level: number }) =>
 
 const Pip = ({ wide = false }: { wide?: boolean }) => <span className={`h-2 rounded-[2px] ring-1 ring-black/40 ${wide ? "w-5 bg-red-500" : "w-2 bg-emerald-400"}`} />;
 
-export function Move({ label, price, off, onClick }: { label: string; price: string; off: boolean; onClick: () => void }) {
+export function Move({ label, price, off, wide = false, onClick }: { label: string; price: string; off: boolean; /** Takes the whole row. */ wide?: boolean; onClick: () => void }) {
   return (
-    <button className="flex h-16 flex-col items-center justify-center rounded-2xl bg-white/10 px-1 text-sm font-bold disabled:opacity-40" disabled={off} onClick={onClick}>
+    <button className={`flex h-16 flex-col items-center justify-center rounded-2xl bg-white/10 px-1 font-bold disabled:opacity-40 ${wide ? "col-span-full text-lg" : "text-sm"}`} disabled={off} onClick={onClick}>
       {label}
       <span className="text-xs font-medium text-white/60">{price}</span>
     </button>

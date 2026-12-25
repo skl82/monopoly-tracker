@@ -6,6 +6,8 @@ export type Send = (action: PhoneAction) => void;
 /** Railroads are near-black on the board, which disappears on this screen. */
 export const bandColor = (color: ColorKey) => (color === "railroad" ? "#e5e5ea" : COLORS[color].hex);
 
+export const propertyColor = (name: string) => bandColor(getProperty(name)!.color);
+
 /** These band colors are too light for white text. */
 export const LIGHT: ColorKey[] = ["light-blue", "orange", "yellow"];
 

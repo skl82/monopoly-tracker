@@ -9,21 +9,29 @@ import {
   changeHouses,
   getProperty,
   goBankrupt,
+  JAIL_FINE,
+  JAIL_ROLLS,
   isMortgaged,
   levelOf,
   money,
   mortgage,
+  mortgageInterest,
+  mortgageValue,
+  mostTheyCanRaise,
   ownerOf,
   ownsFullSet,
   payPlayer,
   playerById,
+  raise,
   rentFor,
+  setJail,
   totalHouses,
   unmortgage,
   unmortgageCost,
   type ColorKey,
   type GameState,
   type HouseChanges,
+  type HouseSale,
   type Outcome,
   type Player,
   type Ranks,
@@ -51,21 +59,65 @@ export type BankRequest = { id: string; playerId: string } & (
   | { kind: "houses"; color: ColorKey; changes: HouseChanges }
 );
 
-export type Table = { game: GameState; requests: RentRequest[]; bank: BankRequest[]; /** Cash in the center pot. */ pot: number; /** Ranks when someone last passed GO. */ ranks?: Ranks };
+/**
+ * Mortgaged properties someone got from a player who went out. The rules want 10% on each at once,
+ * and lifting the mortgage in the same go saves paying that 10% again later.
+ */
+export type Takeover = { id: string; playerId: string; /** Name of the player who went out. */ from: string; properties: string[] };
+
+export type Table = { game: GameState; requests: RentRequest[]; bank: BankRequest[]; /** Cash in the center pot. */ pot: number; /** Ranks when someone last passed GO. */ ranks?: Ranks; takeovers?: Takeover[] };
 
 export type PhoneAction =
   | { do: "rent"; payerId: string; property: string; dice?: number }
   | { do: "pay" | "refuse" | "cancel" | "bust"; requestId: string }
   | { do: "mortgage" | "unmortgage"; property: string }
   /** Pays that much into the center pot, or to each of these players. */
-  | { do: "give"; amount: number; to: "center" | string[] }
-  | { do: "houses"; color: ColorKey; changes: HouseChanges };
+  | { do: "give"; amount: number; to: "center" | string[]; /** Name of the bill, for the history. */ bill?: string }
+  | ({ do: "houses" } & HouseSale)
+  /** Mortgages these and asks the bank to buy these houses back. Then pays that rent, if the cash is there. */
+  | { do: "raise"; properties: string[]; houses: HouseSale[]; pay?: string }
+  | { do: "jail"; how: JailMove }
+  /** Settles a takeover: lift the mortgage on these, and pay the 10% on the rest. */
+  | { do: "takeover"; id: string; lift: string[] };
+
+/** Taxes and cards that cost a set amount. They all go into the center pot. */
+export const BILLS = [
+  { name: "Income tax", amount: 200 },
+  { name: "Luxury tax", amount: 100 },
+  { name: "Hospital fees", amount: 100 },
+  { name: "Doctor's fee", amount: 50 },
+  { name: "School fees", amount: 50 },
+  { name: "Speeding fine", amount: 15 },
+];
+/** Cards that charge for every house and hotel a player has. */
+export const REPAIRS = [
+  { name: "General repairs", house: 25, hotel: 100 },
+  { name: "Street repairs", house: 40, hotel: 115 },
+];
+
+export const repairBill = (game: GameState, playerId: string, { house, hotel }: { house: number; hotel: number }) =>
+  add(playerById(game, playerId)?.properties ?? [], (n) => (levelOf(game, n) === 5 ? hotel : levelOf(game, n) * house));
+
+/** "missed" is a roll without doubles. */
+const JAIL_MOVES = ["in", "pay", "doubles", "missed", "card"] as const;
+export type JailMove = (typeof JAIL_MOVES)[number];
 
 export type Note = { playerId: string; text: string };
 /** `news` is for the banker: money a player moved without needing approval. */
 export type TableOutcome = { ok: true; table: Table; txns: Txn[]; notes: Note[]; news?: string } | { ok: false; reason: string };
 
 const isText = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 100;
+
+const isNames = (v: unknown, most: number): v is string[] => Array.isArray(v) && v.length <= most && v.every(isText);
+
+function parseHouses(raw: unknown): HouseSale | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { color, changes } = raw as Record<string, unknown>;
+  if (!isText(color) || !Object.hasOwn(COLORS, color) || typeof changes !== "object" || changes === null) return null;
+  const entries = Object.entries(changes);
+  if (entries.length > 3 || entries.some(([name, n]) => !isText(name) || typeof n !== "number")) return null;
+  return { color: color as ColorKey, changes: Object.fromEntries(entries) as HouseChanges };
+}
 
 /** Turns whatever arrived over the wire into a known action, or null. */
 export function parseAction(raw: unknown): PhoneAction | null {
@@ -88,15 +140,28 @@ export function parseAction(raw: unknown): PhoneAction | null {
       return isText(a.property) ? { do: a.do, property: a.property } : null;
     case "give": {
       if (typeof a.amount !== "number") return null;
-      if (a.to === "center") return { do: "give", amount: a.amount, to: "center" };
-      return Array.isArray(a.to) && a.to.length <= 20 && a.to.every(isText) ? { do: "give", amount: a.amount, to: a.to } : null;
+      if (a.to === "center") {
+        const bill = [...BILLS, ...REPAIRS].find((b) => b.name === a.bill)?.name;
+        return { do: "give", amount: a.amount, to: "center", ...(bill && { bill }) };
+      }
+      return isNames(a.to, 20) ? { do: "give", amount: a.amount, to: a.to } : null;
     }
     case "houses": {
-      if (!isText(a.color) || !Object.hasOwn(COLORS, a.color) || typeof a.changes !== "object" || a.changes === null) return null;
-      const changes = Object.entries(a.changes);
-      if (changes.length > 3 || changes.some(([name, n]) => !isText(name) || typeof n !== "number")) return null;
-      return { do: "houses", color: a.color as ColorKey, changes: Object.fromEntries(changes) as HouseChanges };
+      const sale = parseHouses(a);
+      return sale && { do: "houses", ...sale };
     }
+    case "raise": {
+      if (!isNames(a.properties, 28) || !Array.isArray(a.houses) || a.houses.length > 8) return null;
+      const houses = a.houses.map(parseHouses);
+      if (houses.some((h) => h === null) || (a.pay !== undefined && !isText(a.pay))) return null;
+      return { do: "raise", properties: a.properties, houses: houses as HouseSale[], ...(isText(a.pay) && { pay: a.pay }) };
+    }
+    case "jail": {
+      const how = JAIL_MOVES.find((m) => m === a.how);
+      return how ? { do: "jail", how } : null;
+    }
+    case "takeover":
+      return isText(a.id) && isNames(a.lift, 28) ? { do: "takeover", id: a.id, lift: a.lift } : null;
     default:
       return null;
   }
@@ -133,11 +198,35 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
     case "houses":
       return ask({ id: crypto.randomUUID(), playerId, kind: "houses", color: action.color, changes: action.changes }, `${COLORS[action.color].label} houses`);
 
+    case "raise": {
+      const { properties, houses, pay } = action;
+      if (properties.length + houses.length === 0) return no("Pick what to mortgage or sell.");
+      const done = move(raise(game, playerId, properties));
+      if (!done.ok) return done;
+      let now: TableOutcome & { ok: true } = done;
+      for (const sale of houses) {
+        if (totalHouses(sale.changes) >= 0) return no("Pick houses to sell.");
+        const asked = act(now.table, playerId, { do: "houses", ...sale });
+        if (!asked.ok) return asked;
+        now = { ...now, table: asked.table };
+      }
+      const owed = requests.find((r) => r.id === pay && r.payerId === playerId);
+      if (!owed || playerById(now.table.game, playerId)!.cash < owed.amount) return now;
+      const paid = act(now.table, playerId, { do: "pay", requestId: owed.id });
+      return paid.ok ? { ...paid, txns: [...now.txns, ...paid.txns] } : paid;
+    }
+
+    case "jail":
+      return jailMove(table, playerId, action.how);
+
+    case "takeover":
+      return settleTakeover(table, playerId, action.id, action.lift);
+
     case "give": {
       const { amount, to } = action;
       if (to === "center") {
-        const paid = payCenter(table, playerId, amount);
-        return paid.ok ? { ...paid, news: `${me.name} paid ${money(amount)} into the center pot.` } : paid;
+        const paid = payCenter(table, playerId, amount, action.bill);
+        return paid.ok ? { ...paid, news: `${me.name} paid ${money(amount)} into the center pot${action.bill ? ` (${action.bill})` : ""}.` } : paid;
       }
       const ids = [...new Set(to)];
       if (ids.length === 0) return no("Pick who to pay.");
@@ -214,19 +303,12 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
           news: `${me.name} paid ${playerById(game, ownerId)?.name} ${money(amount)} rent for ${property}.`,
         };
       }
-      const gone = goBankrupt(game, playerId, ownerId, amount);
-      if (!gone.ok) return gone;
-      return {
-        ok: true,
-        table: { ...table, game: gone.game, requests: withoutPlayer(rest, playerId) },
-        txns: gone.txns,
-        notes: [{ playerId: ownerId, text: `${me.name} is out. Their cash and properties are yours.` }],
-      };
+      return knockOut(table, playerId, ownerId, amount);
     }
   }
 }
 
-const potMove = (table: Table, playerId: string, into: number): TableOutcome => ({
+const potMove = (table: Table, playerId: string, into: number, note = "Paid to center"): TableOutcome => ({
   ok: true,
   table: {
     ...table,
@@ -238,19 +320,19 @@ const potMove = (table: Table, playerId: string, into: number): TableOutcome => 
       id: crypto.randomUUID(),
       ts: Date.now(),
       kind: "transfer",
-      ...(into > 0 ? { fromId: playerId, toId: CENTER, amount: into, note: "Paid to center" } : { fromId: CENTER, toId: playerId, amount: -into, note: "Collected center pot" }),
+      ...(into > 0 ? { fromId: playerId, toId: CENTER, amount: into, note } : { fromId: CENTER, toId: playerId, amount: -into, note: "Collected center pot" }),
     },
   ],
   notes: [],
 });
 
 /** Pays into the center pot, in full or not at all. */
-export function payCenter(table: Table, playerId: string, amount: number): TableOutcome {
+export function payCenter(table: Table, playerId: string, amount: number, note?: string): TableOutcome {
   const player = playerById(table.game, playerId);
   if (!player) return no("That player isn't in this game.");
   if (!Number.isInteger(amount) || amount <= 0) return no("Enter how much to pay.");
   if (player.cash < amount) return no(`${player.name} has ${money(player.cash)}, which doesn't cover ${money(amount)}.`);
-  return potMove(table, playerId, amount);
+  return potMove(table, playerId, amount, note);
 }
 
 /** Hands the whole center pot to a player. Only the banker does this. */
@@ -259,13 +341,105 @@ export function claimCenter(table: Table, playerId: string): TableOutcome {
   return potMove(table, playerId, -table.pot);
 }
 
-/** Takes out a player who can't cover what they owe the bank or the center pot. */
-export function bustToBank(table: Table, playerId: string, debt: number, to: typeof BANK | typeof CENTER): TableOutcome {
+/**
+ * Getting out of jail, by the official rules. On the first two turns a player can pay before rolling, then
+ * roll and move as usual. Or they roll for doubles: with them they're out, move that roll and don't roll
+ * again. On the third turn they have to roll, and without doubles they pay and move that roll.
+ */
+export function jailMove(table: Table, playerId: string, how: JailMove): TableOutcome {
+  const me = playerById(table.game, playerId);
+  if (!me) return no("That player isn't in this game.");
+  const change = (from: Table, jail: number | undefined, note: string, tell?: string): TableOutcome & { ok: true } => {
+    const { game, txns } = setJail(from.game, playerId, jail, note);
+    return { ok: true, table: { ...from, game }, txns, notes: tell ? [{ playerId, text: tell }] : [] };
+  };
+  if (how === "in") return me.jail === undefined ? { ...change(table, 0, "Went to jail"), news: `${me.name} is in jail.` } : no("You're already in jail.");
+  if (me.jail === undefined) return no("You're not in jail.");
+  const last = me.jail >= JAIL_ROLLS - 1;
+  if (how === "doubles") return { ...change(table, undefined, "Out of jail with doubles", "You're out of jail. Move what you rolled. These doubles don't give you another roll."), news: `${me.name} rolled doubles and is out of jail.` };
+  if (how === "card") return { ...change(table, undefined, "Out of jail with a card", "You're out of jail. Put the card back, then roll and move."), news: `${me.name} used a card to get out of jail.` };
+  if (how === "missed" && !last) return change(table, me.jail + 1, "Rolled in jail without doubles");
+  if (how === "pay" && last) return no("It's your third turn in jail, so roll first.");
+  const paid = payCenter(table, playerId, JAIL_FINE, "Jail fine");
+  if (!paid.ok) return paid;
+  const out = change(paid.table, undefined, "Out of jail", how === "pay" ? "You're out of jail. Now roll and move." : `You paid ${money(JAIL_FINE)} and you're out of jail. Move what you just rolled.`);
+  return { ...out, txns: [...paid.txns, ...out.txns], news: `${me.name} paid ${money(JAIL_FINE)} into the center pot and is out of jail.` };
+}
+
+/** Takes out a player who can't cover what they owe another player, the bank or the center pot. */
+export function knockOut(table: Table, playerId: string, to: string, debt: number): TableOutcome {
   const gone = goBankrupt(table.game, playerId, to, debt);
   if (!gone.ok) return gone;
+  const { name } = playerById(table.game, playerId)!;
+  const creditor = playerById(gone.game, to);
+  const takeovers = replayTakeovers(openTakeovers(table), gone.game, gone.txns[0]);
   const pot = to === CENTER ? table.pot + (gone.txns[0].amount ?? 0) : table.pot;
-  return { ok: true, table: { ...table, game: gone.game, pot, requests: withoutPlayer(table.requests, playerId) }, txns: gone.txns, notes: [] };
+  return {
+    ok: true,
+    table: { ...table, game: gone.game, pot, takeovers, requests: withoutPlayer(table.requests, playerId) },
+    txns: gone.txns,
+    notes: creditor ? [{ playerId: to, text: `${name} is out. Their cash and properties are yours.` }] : [],
+  };
 }
+
+/** What a history entry does to the open takeovers. Undo and redo rebuild them with it. Takes the game after the entry. */
+export function replayTakeovers(takeovers: Takeover[], game: GameState, t: Txn): Takeover[] {
+  if (t.kind === "bankrupt" && t.toId && playerById(game, t.toId) && t.interest === undefined) {
+    const properties = (t.properties ?? []).filter((n) => isMortgaged(game, n));
+    return properties.length > 0 ? [...takeovers, { id: t.id, playerId: t.toId, from: t.note ?? "", properties }] : takeovers;
+  }
+  const settled = t.kind === "unmortgage" || (t.kind === "transfer" && t.toId === BANK);
+  if (!settled || !t.propertyName) return takeovers;
+  return takeovers.map((o) => ({ ...o, properties: o.properties.filter((n) => n !== t.propertyName) })).filter((o) => o.properties.length > 0);
+}
+
+/** Takeovers still to settle, without properties that have moved on or been lifted some other way. */
+export const openTakeovers = ({ game, takeovers = [] }: Pick<Table, "game" | "takeovers">): Takeover[] =>
+  takeovers.map((t) => ({ ...t, properties: t.properties.filter((n) => ownerOf(game, n)?.id === t.playerId && isMortgaged(game, n)) })).filter((t) => t.properties.length > 0);
+
+const add = (names: string[], of: (name: string) => number) => names.reduce((sum, n) => sum + of(n), 0);
+
+/** The mortgages to pay off, and the 10% that's due on every property either way. */
+export const takeoverCost = ({ properties }: Takeover, lift: string[]) => ({ principal: add(lift, mortgageValue), interest: add(properties, mortgageInterest) });
+
+export function settleTakeover(table: Table, playerId: string, id: string, picked: string[]): TableOutcome {
+  const lift = [...new Set(picked)];
+  const open = openTakeovers(table);
+  const takeover = open.find((t) => t.id === id && t.playerId === playerId);
+  const me = playerById(table.game, playerId);
+  if (!takeover || !me) return no("That's already settled.");
+  if (lift.some((n) => !takeover.properties.includes(n))) return no("Pick from the properties you just got.");
+  const { principal, interest } = takeoverCost(takeover, lift);
+  const total = principal + interest;
+  // Someone who could never raise the 10% pays what they have, so nobody goes below zero or gets stuck here.
+  if (me.cash < total && (lift.length > 0 || mostTheyCanRaise(table.game, playerId) >= total)) return no(`That's ${money(total)} and ${me.name} has ${money(me.cash)}.`);
+  let { game } = table;
+  const txns: Txn[] = [];
+  for (const name of takeover.properties) {
+    if (lift.includes(name)) {
+      const lifted = unmortgage(game, playerId, name);
+      if (!lifted.ok) return lifted;
+      game = lifted.game;
+      txns.push(...lifted.txns);
+      continue;
+    }
+    const amount = Math.min(mortgageInterest(name), playerById(game, playerId)!.cash);
+    // Recorded even at $0, since undo and redo read from history that it was settled.
+    game = { ...game, players: game.players.map((p) => (p.id === playerId ? { ...p, cash: p.cash - amount } : p)) };
+    txns.push({ id: crypto.randomUUID(), ts: Date.now(), kind: "transfer", fromId: playerId, toId: BANK, amount, propertyName: name, note: `10% interest on ${name}` });
+  }
+  const paid = txns.reduce((sum, t) => sum + (t.kind === "transfer" ? (t.amount ?? 0) : 0), 0);
+  return {
+    ok: true,
+    table: { ...table, game, takeovers: open.filter((t) => t !== takeover) },
+    txns,
+    notes: [],
+    news: `${me.name} paid the bank ${money(paid)}: ${lift.length > 0 ? `lifted ${list(lift)}` : "10% on the mortgaged properties"}${lift.length > 0 && lift.length < takeover.properties.length ? ", and 10% on the rest" : ""}.`,
+  };
+}
+
+/** What lifting a mortgage costs, split up, for example "$100 + $10 in interest". */
+export const liftText = (principal: number, interest: number) => `${money(principal)} + ${money(interest)} in interest`;
 
 /** Bank requests that still make sense. One goes away by itself if the property changes hands or the mortgage is lifted some other way. */
 export const openBank = ({ game, bank }: Table) =>
@@ -343,6 +517,7 @@ export type PhoneView = {
   owe: RentRequest[];
   asked: RentRequest[];
   bank: BankRequest[];
+  takeovers: Takeover[];
   history: HistoryLine[];
 };
 
@@ -372,6 +547,7 @@ export function historyFor(history: Txn[], players: Player[], playerId: string):
     }
     if (t.kind === "bankrupt" && t.playerId === playerId) return { text: `Out of the game. Everything went to ${nameOf(t.toId)}`, amount: -amount, brief: `to ${nameOf(t.toId)}` };
     if (t.kind === "bankrupt" && t.toId === playerId) return { text: `${t.note} went out and you got everything`, amount: amount - (t.interest ?? 0), brief: `from ${t.note}` };
+    if (t.kind === "jail" && t.playerId === playerId && t.note) return { text: t.note, amount: 0, brief: "" };
     // The rest (buying, building, mortgaging) comes with one of the lines above that has the money.
     return null;
   };
@@ -416,6 +592,7 @@ export function viewFor(table: Table, playerId: string, history: Txn[] = []): Ph
     owe: requests.filter((r) => r.payerId === playerId),
     asked: requests.filter((r) => r.ownerId === playerId),
     bank: openBank(table).filter((b) => b.playerId === playerId),
+    takeovers: openTakeovers(table).filter((t) => t.playerId === playerId),
     history: historyFor(history, game.players, playerId),
   };
 }

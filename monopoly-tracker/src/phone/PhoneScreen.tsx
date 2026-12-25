@@ -1,12 +1,14 @@
 import { useState } from "react";
 import {
   COLORS,
+  JAIL_FINE,
   bankStock,
   getProperty,
   houseRefund,
   isMortgaged,
   levelOf,
   money,
+  mortgageInterest,
   mortgageProblem,
   mortgageValue,
   mostTheyCanRaise,
@@ -23,10 +25,14 @@ import {
   type GameState,
   type HouseChanges,
 } from "../game/rules.ts";
-import { gameFromView, buildingsText, housesPrice, type MoneyChip, type PhoneView, type RentRequest } from "../game/table.ts";
+import { gameFromView, buildingsText, housesPrice, liftText, type MoneyChip, type PhoneView, type RentRequest } from "../game/table.ts";
 import type { PhoneStatus } from "../net/phoneLink.ts";
 import Gallery, { Rents } from "./Gallery";
+import JailSheet from "./JailSheet";
 import Leaderboard from "./Leaderboard";
+import PaySheet from "./PaySheet";
+import RaiseSheet, { type Need } from "./RaiseSheet";
+import TakeoverSheet from "./TakeoverSheet";
 import { LIGHT, bandColor, boardOrder, ordinal, type Send } from "./look.ts";
 import { Choice, Move, Pips, Sheet, Trend } from "./parts";
 
@@ -60,6 +66,12 @@ export default function PhoneScreen({
   const [housesFor, setHousesFor] = useState<{ color: ColorKey; selling: boolean } | null>(null);
   const [payOpen, setPayOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [need, setNeed] = useState<Need | null>(null);
+  const [askJail, setAskJail] = useState(false);
+  /** Tucked away while in jail. It's up by itself otherwise. */
+  const [jailHidden, setJailHidden] = useState(false);
+  /** The takeover they've put off. It comes back from the card at the top of the list. */
+  const [putOff, setPutOff] = useState<string | null>(null);
   const [boardOpen, setBoardOpen] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [rollFor, setRollFor] = useState<string | null>(null);
@@ -70,6 +82,9 @@ export default function PhoneScreen({
   const connected = status.state === "joined";
   const locked = busy || !connected;
   const nameOf = (id: string) => view.others.find((p) => p.id === id)?.name ?? "Someone";
+
+  const inJail = me.jail !== undefined;
+  const [takeover] = view.takeovers;
 
   const askRent = (property: string, dice?: number) => {
     if (!picked) return;
@@ -121,7 +136,11 @@ export default function PhoneScreen({
             </p>
             <div className="-mx-1 -mb-1 flex gap-2 text-sm font-bold">
               {!me.out && <button className="h-11 flex-1 truncate rounded-full bg-white/20 px-3" onClick={() => setPayOpen(true)}>Pay Players/Center</button>}
-              <button className="h-11 shrink-0 rounded-full bg-white/20 px-4" onClick={() => setGalleryOpen(true)}>All properties</button>
+              {!me.out && <button className={`h-11 shrink-0 rounded-full px-4 ${inJail ? "bg-amber-400 text-black" : "bg-white/20"}`} onClick={() => {
+                setJailHidden(false);
+                setAskJail(!inJail);
+              }}>{inJail ? "In jail" : "Jail"}</button>}
+              <button className="h-11 shrink-0 rounded-full bg-white/20 px-4" onClick={() => setGalleryOpen(true)}>Board</button>
             </div>
           </>
         ) : (
@@ -138,8 +157,13 @@ export default function PhoneScreen({
         ) : (
           <div className="no-scrollbar min-h-0 flex-1 rounded-2xl sm:overflow-y-auto">
             {view.owe.map((r) => (
-              <Owed key={r.id} request={r} from={nameOf(r.ownerId)} game={game} cash={me.cash} most={mostTheyCanRaise(game, me.id)} locked={locked} send={send} />
+              <Owed key={r.id} request={r} from={nameOf(r.ownerId)} cash={me.cash} most={mostTheyCanRaise(game, me.id)} locked={locked} send={send} onRaise={() => setNeed({ amount: r.amount, pay: r.id })} />
             ))}
+            {takeover && (
+              <button className="mb-2.5 w-full rounded-2xl bg-amber-400 px-3.5 py-3 text-left font-semibold leading-snug text-black" onClick={() => setPutOff(null)}>
+                You still owe the bank for {takeover.from}'s mortgaged properties. Tap to settle it.
+              </button>
+            )}
             {view.asked.map((r) => (
               <Waiting key={r.id} locked={locked} onCancel={() => send({ do: "cancel", requestId: r.id })}>Waiting for <b>{money(r.amount)}</b> from <b>{nameOf(r.payerId)}</b></Waiting>
             ))}
@@ -181,13 +205,14 @@ export default function PhoneScreen({
           </div>
         )}
         {message && (
-          <button className="mt-2.5 w-full shrink-0 rounded-2xl bg-white px-4 py-2.5 text-left text-sm font-semibold text-black" role="status" onClick={onDismiss}>{message}</button>
+          <button className="sticky bottom-3 z-10 mt-2.5 w-full shrink-0 shadow-lg rounded-2xl bg-white px-4 py-2.5 text-left text-sm font-semibold text-black" role="status" onClick={onDismiss}>{message}</button>
         )}
       </section>
 
       {opened && !me.out && <PropertySheet name={opened} view={view} game={game} locked={locked} send={send} onHouses={(color, selling) => { setOpenName(null); setHousesFor({ color, selling }); }} onClose={() => setOpenName(null)} />}
       {housesFor && sets.includes(housesFor.color) && !me.out && <HousesSheet {...housesFor} view={view} game={game} locked={locked} send={send} onClose={() => setHousesFor(null)} />}
-      {payOpen && !me.out && <PaySheet cash={me.cash} others={others} locked={locked} send={send} onClose={() => setPayOpen(false)} />}
+      {payOpen && !me.out && <PaySheet me={me} others={others} game={game} locked={locked} send={send} onRaise={(amount) => setNeed({ amount })} onClose={() => setPayOpen(false)} />}
+      {(inJail ? !jailHidden : askJail) && !me.out && <JailSheet me={me} locked={locked} send={send} onRaise={() => setNeed({ amount: JAIL_FINE })} onClose={() => (inJail ? setJailHidden(true) : setAskJail(false))} />}
       {boardOpen && <Leaderboard game={game} meId={me.id} ranks={view.ranks} onClose={() => setBoardOpen(false)} />}
       {galleryOpen && <Gallery game={game} meId={me.id} onClose={() => setGalleryOpen(false)} />}
       {historyOpen && (
@@ -211,6 +236,8 @@ export default function PhoneScreen({
           )}
         </Sheet>
       )}
+      {takeover && takeover.id !== putOff && !me.out && <TakeoverSheet key={takeover.id} takeover={takeover} cash={me.cash} locked={locked} send={send} onRaise={(amount) => setNeed({ amount })} onClose={() => setPutOff(takeover.id)} />}
+      {need && !me.out && <RaiseSheet need={need} view={view} game={game} locked={locked} send={send} onClose={() => setNeed(null)} />}
       {rollFor && picked && (
         <Sheet title="Enter dice value" onClose={() => setRollFor(null)}>
           <div className="grid grid-cols-6 gap-2">
@@ -221,69 +248,6 @@ export default function PhoneScreen({
         </Sheet>
       )}
     </main>
-  );
-}
-
-/**
- * Pays the center pot or other players. It has its own number pad, because a phone's keyboard
- * would cover the whole window when it's held sideways.
- */
-function PaySheet({ cash, others, locked, send, onClose }: { cash: number; others: PhoneView["others"]; locked: boolean; send: Send; onClose: () => void }) {
-  const [typed, setTyped] = useState("");
-  const [toPlayers, setToPlayers] = useState(false);
-  const [ids, setIds] = useState<string[]>(others.length === 1 ? [others[0].id] : []);
-  const to = ids.filter((id) => others.some((p) => p.id === id));
-  const amount = Number(typed);
-  const total = toPlayers ? amount * to.length : amount;
-  // Says who, since a picked player can be scrolled out of sight.
-  const payees = to.length === 1 ? others.find((p) => p.id === to[0])?.name : `${to.length} players`;
-  const label =
-    total > cash
-      ? `You have ${money(cash)}`
-      : toPlayers && to.length === 0
-        ? "Pick who to pay"
-        : amount === 0
-          ? "Pay"
-          : toPlayers
-            ? `Pay ${payees} ${money(amount)}${to.length > 1 ? " each" : ""}`
-            : `Pay ${money(total)}`;
-  const press = (key: string) => setTyped((t) => (key === "⌫" ? t.slice(0, -1) : `${t}${key}`.replace(/^0+/, "").slice(0, 5)));
-  return (
-    <Sheet title="Pay Players/Center" onClose={onClose}>
-      <div className="grid gap-3 sm:grid-cols-2 sm:grid-rows-[1fr_auto]">
-        <div className="flex min-w-0 flex-col gap-2.5 sm:col-start-2 sm:row-start-1">
-          <p className={`text-center text-5xl font-bold leading-none tabular-nums ${amount === 0 ? "text-white/40" : ""}`} aria-live="polite" aria-label={`Amount ${money(amount)}`}>{money(amount)}</p>
-          <Choice label="Pay to" options={[{ value: "center", label: "Center" }, { value: "players", label: "Players", off: others.length === 0 }]} value={toPlayers ? "players" : "center"} onChange={(to) => setToPlayers(to === "players")} />
-          {toPlayers && (
-            <div className="no-scrollbar no-overscroll flex gap-2 overflow-x-auto rounded-full" role="group" aria-label="Players to pay">
-              {others.map((p) => {
-                const on = to.includes(p.id);
-                return (
-                  <button key={p.id} className={`h-11 max-w-40 shrink-0 truncate rounded-full px-4 font-bold ${on ? "bg-[#0a84ff]" : "bg-white/10"}`} aria-pressed={on} onClick={() => setIds((all) => (all.includes(p.id) ? all.filter((id) => id !== p.id) : [...all, p.id]))}>
-                    {p.name}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-        </div>
-        <div className="grid grid-cols-3 gap-1.5 sm:col-start-1 sm:row-span-2 sm:row-start-1" role="group" aria-label="Number pad">
-          {["1", "2", "3", "4", "5", "6", "7", "8", "9", "00", "0", "⌫"].map((key) => (
-            <button key={key} className="h-12 rounded-xl bg-white/10 text-xl font-bold sm:h-11" aria-label={key === "⌫" ? "Delete" : key} onClick={() => press(key)}>{key}</button>
-          ))}
-        </div>
-        <button
-          className="h-14 min-w-0 rounded-2xl bg-emerald-600 px-3 text-lg font-bold leading-tight disabled:bg-white/10 disabled:text-white/50 sm:col-start-2 sm:row-start-2"
-          disabled={locked || total <= 0 || total > cash}
-          onClick={() => {
-            send({ do: "give", amount, to: toPlayers ? to : "center" });
-            onClose();
-          }}
-        >
-          {label}
-        </button>
-      </div>
-    </Sheet>
   );
 }
 
@@ -361,22 +325,21 @@ function PropertyTile({ name, game, asking, locked, onTap }: { name: string; gam
   );
 }
 
-function Owed({ request: r, from, game, cash, most, locked, send }: { request: RentRequest; from: string; game: GameState; cash: number; most: number; locked: boolean; send: Send }) {
+function Owed({ request: r, from, cash, most, locked, send, onRaise }: { request: RentRequest; from: string; cash: number; most: number; locked: boolean; send: Send; onRaise: () => void }) {
   const [sure, setSure] = useState(false);
   const short = r.amount - cash;
   const beaten = most < r.amount;
-  const hasHouses = game.players[0].properties.some((n) => levelOf(game, n) > 0);
   return (
     <div className="mb-2.5 rounded-2xl bg-amber-400 p-3.5 text-black" role="alert">
       <p className="font-medium leading-snug">
         You owe <b>{from}</b> <b>{money(r.amount)}</b> for landing on {r.property}{r.dice ? ` with a ${r.dice}` : ""}.
         {beaten
           ? ` Selling every house and mortgaging everything gets you to ${money(most)}, so you're out.`
-          : short > 0 && ` You need ${money(short)} more. ${hasHouses ? "Ask the bank to buy back houses, or tap a property to mortgage it" : "Tap a property below to mortgage it"}.`}
+          : short > 0 && ` You're ${money(short)} short.`}
       </p>
       <div className="mt-2 flex gap-2">
         {!beaten ? (
-          <button className="h-11 rounded-xl bg-black px-4 text-sm font-bold text-white disabled:opacity-40" disabled={locked || short > 0} onClick={() => send({ do: "pay", requestId: r.id })}>Pay {money(r.amount)}</button>
+          <button className="h-11 rounded-xl bg-black px-4 text-sm font-bold text-white disabled:opacity-40" disabled={locked} onClick={() => (short > 0 ? onRaise() : send({ do: "pay", requestId: r.id }))}>{short > 0 ? `Raise ${money(short)}` : `Pay ${money(r.amount)}`}</button>
         ) : (
           <button className="h-11 rounded-xl bg-rose-700 px-4 text-sm font-bold text-white disabled:opacity-40" disabled={locked} onClick={() => (sure ? send({ do: "bust", requestId: r.id }) : setSure(true))}>
             {sure ? `Yes, give everything to ${from}` : "Leave the game"}
@@ -402,8 +365,9 @@ function PropertySheet({ name, view, game, locked, send, onHouses, onClose }: { 
       <div className={`grid gap-2 ${full && prop.houseCost ? "grid-cols-3" : "grid-cols-2"}`}>
         {mortgaged ? (
           <Move
-            label={asked ? "Bank asked" : "Ask to lift"}
-            price={`-${money(unmortgageCost(name))}`}
+            wide
+            label={asked ? "Waiting for the banker" : `Ask to lift it for ${money(unmortgageCost(name))}`}
+            price={liftText(mortgageValue(name), mortgageInterest(name))}
             off={locked || asked || !!cantMortgage}
             onClick={() => {
               send({ do: "unmortgage", property: name });

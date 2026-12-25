@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { planHouses, spreadHouses, type GameState, type Txn } from "../src/game/rules.ts";
-import { act, answerBank, buildingsText, bustToBank, claimCenter, historyFor, newMoney, openBank, payCenter, parseAction, viewFor, type PhoneAction, type Table } from "../src/game/table.ts";
+import { chosen, planHouses, raisePlan, spreadHouses, type GameState, type Txn } from "../src/game/rules.ts";
+import { act, answerBank, buildingsText, claimCenter, historyFor, knockOut, newMoney, openBank, payCenter, parseAction, replayTakeovers, takeoverCost, viewFor, type PhoneAction, type Table, type Takeover } from "../src/game/table.ts";
 
 const start = (): Table => ({
   requests: [],
@@ -325,9 +325,9 @@ test("owing the bank or the pot more than they could raise takes a player out", 
   t.game.levels = { "Baltic Avenue": 1 };
   t.game.mortgages = { "Mediterranean Avenue": true };
   t.requests = [{ id: "r", ownerId: "ana", payerId: "ben", property: "Boardwalk", amount: 50 }];
-  assert.equal(bustToBank(t, "ben", 115, "BANK").ok, false, "60 cash + 25 house + 30 mortgage covers it");
+  assert.equal(knockOut(t, "ben", "BANK", 115).ok, false, "60 cash + 25 house + 30 mortgage covers it");
   for (const to of ["BANK", "CENTER"] as const) {
-    const out = bustToBank(t, "ben", 116, to);
+    const out = knockOut(t, "ben", to, 116);
     assert.ok(out.ok);
     const { game, pot, requests } = out.table;
     const after = game.players[1];
@@ -338,4 +338,149 @@ test("owing the bank or the pot more than they could raise takes a player out", 
     assert.deepEqual([game.players[0], game.players[2], requests], [t.game.players[0], t.game.players[2], []]);
     assert.match(historyFor(out.txns, game.players, "ben")[0].text, to === "CENTER" ? /to the center/ : /to the bank/);
   }
+});
+
+const jail = (t: Table, how: "in" | "pay" | "doubles" | "missed" | "card") => run(t, "ana", { do: "jail", how });
+const ana = (t: Table) => t.game.players[0];
+
+test("jail: pay before rolling on the first two turns, then the third roll decides", () => {
+  assert.match(refused(start(), "ana", { do: "jail", how: "pay" }), /not in jail/);
+  const inside = jail(start(), "in").table;
+  assert.equal(ana(inside).jail, 0);
+  assert.match(refused(inside, "ana", { do: "jail", how: "in" }), /already/);
+
+  const paid = jail(inside, "pay");
+  assert.deepEqual([ana(paid.table).cash, ana(paid.table).jail, paid.table.pot], [450, undefined, 50]);
+  assert.match(paid.notes[0].text, /roll and move/);
+  for (const how of ["doubles", "card"] as const) {
+    const out = jail(inside, how).table;
+    assert.deepEqual([ana(out).cash, ana(out).jail], [500, undefined], "free");
+  }
+
+  const second = jail(inside, "missed").table;
+  assert.deepEqual([ana(second).cash, ana(second).jail], [500, 1]);
+  assert.equal(ana(jail(second, "pay").table).jail, undefined);
+  const third = jail(second, "missed").table;
+  assert.match(refused(third, "ana", { do: "jail", how: "pay" }), /roll first/);
+  const forced = jail(third, "missed");
+  assert.deepEqual([ana(forced.table).cash, ana(forced.table).jail], [450, undefined]);
+  assert.match(forced.notes[0].text, /Move what you just rolled/);
+
+  ana(third).cash = 20;
+  assert.match(refused(third, "ana", { do: "jail", how: "missed" }), /doesn't cover/);
+  assert.equal(ana(third).jail, 2, "still in until they've raised it");
+});
+
+test("a player in jail still collects rent", () => {
+  const t = run(jail(start(), "in").table, "ana", { do: "rent", payerId: "ben", property: "Boardwalk" }).table;
+  assert.equal(t.requests.length, 1);
+});
+
+test("one tap mortgages the plan and pays the rent", () => {
+  let t = start();
+  t.game.players[1] = { ...t.game.players[1], cash: 10, properties: ["Baltic Avenue", "Reading Railroad"] };
+  t = run(t, "ana", { do: "rent", payerId: "ben", property: "Boardwalk" }).table;
+  const pay = t.requests[0].id;
+  const plan = raisePlan(t.game, "ben", 50);
+  const done = run(t, "ben", { do: "raise", ...chosen(plan), pay });
+  assert.deepEqual([done.table.game.players[1].cash, done.table.requests.length], [60, 0], "10 + 100 - 50");
+  assert.equal(done.txns.length, 3);
+  // Not enough: the mortgage still goes through and the rent stays open.
+  const part = run(t, "ben", { do: "raise", properties: ["Baltic Avenue"], houses: [], pay });
+  assert.deepEqual([part.table.game.players[1].cash, part.table.requests.length], [40, 1]);
+  refused(t, "ben", { do: "raise", properties: ["Boardwalk"], houses: [] });
+  refused(t, "ben", { do: "raise", properties: [], houses: [] });
+  refused(t, "ben", { do: "raise", properties: ["Baltic Avenue", "Baltic Avenue"], houses: [] });
+});
+
+test("houses in a plan wait for the banker, and nothing is paid early", () => {
+  let t = start();
+  t.game.players[1] = { ...t.game.players[1], cash: 0, properties: ["Baltic Avenue", "Mediterranean Avenue"] };
+  t.game.levels = { "Baltic Avenue": 2, "Mediterranean Avenue": 1 };
+  t = run(t, "ana", { do: "rent", payerId: "ben", property: "Boardwalk" }).table;
+  const asked = run(t, "ben", { do: "raise", ...chosen(raisePlan(t.game, "ben", 50)), pay: t.requests[0].id }).table;
+  assert.deepEqual([asked.game, asked.bank.length, asked.requests.length], [t.game, 1, 1]);
+  const sold = answerBank(asked, asked.bank[0].id, true);
+  assert.ok(sold.ok);
+  assert.equal(sold.table.game.players[1].cash, 50);
+  refused(t, "ben", { do: "raise", properties: [], houses: [{ color: "brown", changes: { "Baltic Avenue": 1 } }] });
+});
+
+const takenOver = () => {
+  const t = start();
+  t.game.players[1] = { ...t.game.players[1], cash: 10, properties: ["Baltic Avenue", "Reading Railroad", "Park Place"] };
+  t.game.mortgages = { "Reading Railroad": true, "Park Place": true, "Baltic Avenue": true };
+  const out = knockOut(t, "ben", "ana", 1000);
+  assert.ok(out.ok);
+  return out.table;
+};
+
+test("taking over mortgaged properties: lift them now, or pay 10% and lift them later for another 10%", () => {
+  const t = takenOver();
+  assert.equal(ana(t).cash, 510, "nothing is taken until they choose");
+  const [offer] = viewFor(t, "ana")!.takeovers;
+  assert.deepEqual([offer.from, offer.properties], ["Ben", ["Baltic Avenue", "Reading Railroad", "Park Place"]]);
+  assert.deepEqual(viewFor(t, "cal")!.takeovers, []);
+  assert.deepEqual(takeoverCost(offer, ["Reading Railroad"]), { principal: 100, interest: 3 + 10 + 18 });
+  refused(t, "ana", { do: "takeover", id: offer.id, lift: ["Boardwalk"] });
+  refused(t, "cal", { do: "takeover", id: offer.id, lift: [] });
+
+  const done = run(t, "ana", { do: "takeover", id: offer.id, lift: ["Reading Railroad", "Reading Railroad"] }).table;
+  assert.equal(ana(done).cash, 510 - 131);
+  assert.deepEqual([done.game.mortgages["Reading Railroad"], done.game.mortgages["Park Place"]], [false, true]);
+  assert.match(refused(done, "ana", { do: "takeover", id: offer.id, lift: [] }), /already settled/);
+
+  // Later, lifting the one that was kept costs the full 10% again.
+  const asked = run(done, "ana", { do: "unmortgage", property: "Baltic Avenue" }).table;
+  const lifted = answerBank(asked, asked.bank[0].id, true);
+  assert.ok(lifted.ok);
+  assert.equal(ana(lifted.table).cash, 379 - 33);
+});
+
+test("undoing the 10% opens the takeover again, and redoing it settles it", () => {
+  const before = start();
+  before.game.players[1] = { ...before.game.players[1], cash: 10, properties: ["Baltic Avenue", "Reading Railroad"] };
+  before.game.mortgages = { "Reading Railroad": true, "Baltic Avenue": true };
+  const out = knockOut(before, "ben", "ana", 1000);
+  assert.ok(out.ok);
+  const done = run(out.table, "ana", { do: "takeover", id: out.table.takeovers![0].id, lift: ["Reading Railroad"] });
+  const replay = (txns: Txn[], game = done.table.game) => txns.reduce((open, t) => replayTakeovers(open, { ...game, mortgages: before.game.mortgages }, t), [] as Takeover[]);
+  assert.deepEqual(replay(out.txns), out.table.takeovers, "undone");
+  assert.deepEqual(replay([...out.txns, ...done.txns]), [], "redone");
+  // Someone with no cash settles for $0, and that has to stick too.
+  const broke = structuredClone(out.table);
+  broke.game.players[0] = { ...ana(broke), cash: 0, properties: ["Baltic Avenue", "Reading Railroad"] };
+  const free = run(broke, "ana", { do: "takeover", id: broke.takeovers![0].id, lift: [] });
+  assert.deepEqual(replay([...out.txns, ...free.txns]), []);
+  // Older games paid the 10% as part of the bankruptcy.
+  assert.deepEqual(replay([{ ...out.txns[0], interest: 13 }]), []);
+});
+
+test("the 10% never takes anyone below zero, but someone who can raise it has to", () => {
+  const t = takenOver();
+  const { id } = t.takeovers![0];
+  ana(t).cash = 5;
+  assert.match(refused(t, "ana", { do: "takeover", id, lift: [] }), /\$31 and Ana has \$5/);
+  ana(t).properties = ana(t).properties.filter((n) => t.game.mortgages[n]);
+  assert.equal(ana(run(t, "ana", { do: "takeover", id, lift: [] }).table).cash, 0);
+  // Traded away before settling: nothing left to decide.
+  ana(t).properties = [];
+  assert.deepEqual(viewFor(t, "ana")!.takeovers, []);
+});
+
+test("made-up plans, jail moves and takeovers are ignored", () => {
+  for (const bad of [
+    { do: "raise", properties: "x", houses: [] },
+    { do: "raise", properties: [], houses: [null] },
+    { do: "raise", properties: [], houses: [{ color: "pink", changes: {} }] },
+    { do: "raise", properties: Array(29).fill("Boardwalk"), houses: [] },
+    { do: "jail", how: "escape" },
+    { do: "jail" },
+    { do: "takeover", id: "x", lift: "all" },
+    { do: "takeover", lift: [] },
+  ])
+    assert.equal(parseAction(bad), null);
+  assert.deepEqual(parseAction({ do: "raise", properties: ["Boardwalk"], houses: [{ color: "brown", changes: { "Baltic Avenue": -1 }, x: 1 }], pay: "r" }), {
+    do: "raise", properties: ["Boardwalk"], houses: [{ color: "brown", changes: { "Baltic Avenue": -1 } }], pay: "r",
+  });
 });

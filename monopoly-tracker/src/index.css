@@ -71,6 +71,13 @@ html.phone body {
   display: none;
 }
 
+/* Player tiles fade out as they scroll up under the bank's property bar. */
+@media (min-width: 1024px) {
+  .player-scroll {
+    mask-image: linear-gradient(to bottom, transparent, #000 1.25rem);
+  }
+}
+
 .no-overscroll {
   overscroll-behavior-inline: contain;
 }
