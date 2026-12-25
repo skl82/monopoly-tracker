@@ -612,6 +612,18 @@ export function standings(game: GameState): Standing[] {
 export type Ranks = Record<string, number>;
 export const ranksOf = (game: GameState): Ranks => Object.fromEntries(standings(game).map((s) => [s.player.id, s.rank]));
 
+/** The ranks right now, and what they were before the last time they changed. The leaderboard's arrows show the difference. */
+export type RankMove = { before: Ranks; now: Ranks };
+export const NO_RANKS: RankMove = { before: {}, now: {} };
+
+/** Gives back the same object while nobody has moved, so it's safe to call after every change. */
+export function trackRanks(last: RankMove, game: GameState): RankMove {
+  const now = ranksOf(game);
+  const ids = Object.keys(now);
+  const same = ids.length === Object.keys(last.now).length && ids.every((id) => now[id] === last.now[id]);
+  return same ? last : { before: last.now, now };
+}
+
 /** Most valuable first. */
 export const byValue = (names: string[]) => [...names].sort((a, b) => (getProperty(b)?.price ?? 0) - (getProperty(a)?.price ?? 0));
 

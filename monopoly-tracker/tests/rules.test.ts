@@ -225,3 +225,13 @@ test("buying from the bank", () => {
   assert.match(refused(r.buy(bought.game, "b", "Boardwalk")), /already owned by a/);
   assert.match(refused(r.buy(g, "b", "Boardwalk")), /costs \$400 and they have \$399/);
 });
+
+test("rank arrows follow every change in net worth", () => {
+  const cash = (ana: number, ben: number, cal: number, benHas: string[] = []) => game([player("ana", ana), player("ben", ben, benHas), player("cal", cal)]);
+  const first = r.trackRanks(r.NO_RANKS, cash(300, 200, 100));
+  assert.deepEqual(first.now, { ana: 1, ben: 2, cal: 3 });
+  assert.equal(r.trackRanks(first, cash(290, 210, 100)), first, "nobody passed anyone");
+  const passed = r.trackRanks(first, cash(290, 100, 210));
+  assert.deepEqual(passed, { before: { ana: 1, ben: 2, cal: 3 }, now: { ana: 1, ben: 3, cal: 2 } });
+  assert.equal(r.trackRanks(passed, cash(290, 100, 210, ["Boardwalk"])).now.ben, 1, "properties move ranks too");
+});

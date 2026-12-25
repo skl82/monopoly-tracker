@@ -65,7 +65,7 @@ export type BankRequest = { id: string; playerId: string } & (
  */
 export type Takeover = { id: string; playerId: string; /** Name of the player who went out. */ from: string; properties: string[] };
 
-export type Table = { game: GameState; requests: RentRequest[]; bank: BankRequest[]; /** Cash in the center pot. */ pot: number; /** Ranks when someone last passed GO. */ ranks?: Ranks; takeovers?: Takeover[] };
+export type Table = { game: GameState; requests: RentRequest[]; bank: BankRequest[]; /** Cash in the center pot. */ pot: number; /** Ranks before they last changed. */ ranks?: Ranks; takeovers?: Takeover[] };
 
 export type PhoneAction =
   | { do: "rent"; payerId: string; property: string; dice?: number }

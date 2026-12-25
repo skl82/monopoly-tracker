@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { db, type SavedGame } from "./db";
 import * as rules from "./game/rules.ts";
-import { BANK, CENTER, COLORS, DEFAULT_SUPPLY, PROPERTIES, getProperty, ownsFullSet, type ColorKey, type Outcome, type Player, type Ranks, type Supply, type Txn } from "./game/rules.ts";
+import { BANK, CENTER, COLORS, DEFAULT_SUPPLY, NO_RANKS, PROPERTIES, getProperty, ownsFullSet, type ColorKey, type Outcome, type Player, type RankMove, type Supply, type Txn } from "./game/rules.ts";
 import { act, answerBank, claimCenter, knockOut, payCenter, replayTakeovers, settleTakeover, takeoverCost, viewFor, withoutPlayer, type BankRequest, type PhoneAction, type RentRequest, type Table, type TableOutcome, type Takeover } from "./game/table.ts";
 import RaiseDialog, { type Shortfall } from "./RaiseDialog";
 import ThemeToggle from "./ThemeToggle";
@@ -74,8 +74,8 @@ export default function MonopolyCashTracker() {
 
   const [rulesOpen, setRulesOpen] = useState<boolean>(false);
   const [evenBuildEnforced, setEvenBuildEnforced] = useState<boolean>(true);
-  // Everyone's rank when someone last passed GO. The leaderboard's arrows compare with it.
-  const [ranks, setRanks] = useState<Ranks>({});
+  // For the arrows on the phones' leaderboard
+  const [ranks, setRanks] = useState<RankMove>(NO_RANKS);
   const [supply, setSupply] = useState<Supply>(DEFAULT_SUPPLY);
   const rulesRef = useRef<HTMLDivElement | null>(null);
   const [hudMenuOpen, setHudMenuOpen] = useState<boolean>(false);
@@ -120,7 +120,7 @@ export default function MonopolyCashTracker() {
           setMortgages(parsed.mortgages ?? {});
           setEvenBuildEnforced(parsed.evenBuildEnforced ?? true);
           setSupply(parsed.supply ?? DEFAULT_SUPPLY);
-          setRanks(parsed.ranks ?? {});
+          setRanks(parsed.ranks?.now ? parsed.ranks : NO_RANKS);
           setTakeovers(parsed.takeovers ?? []);
           setCenterPot(parsed.centerPot ?? 0);
           setTheme(parsed.theme === "dark" ? "dark" : "light");
@@ -229,12 +229,15 @@ export default function MonopolyCashTracker() {
   // newest game, so two phone messages that land before a re-render don't work from the same copy.
   const tableRef = useRef<Table>({ game: { players: [], levels: {}, mortgages: {}, evenBuildEnforced: true }, requests: [], bank: [], pot: 0 });
   const table = useMemo<Table>(
-    () => ({ game: { players, levels, mortgages, evenBuildEnforced, supply }, requests, bank: bankAsks, pot: centerPot, ranks, takeovers }),
+    () => ({ game: { players, levels, mortgages, evenBuildEnforced, supply }, requests, bank: bankAsks, pot: centerPot, ranks: ranks.before, takeovers }),
     [players, levels, mortgages, evenBuildEnforced, supply, requests, bankAsks, centerPot, ranks, takeovers]
   );
   useLayoutEffect(() => {
     tableRef.current = table;
   }, [table]);
+  // Every change to anyone's assets comes through here, whoever made it. Setting state while rendering is fine once it settles.
+  const tracked = rules.trackRanks(ranks, table.game);
+  if (tracked !== ranks) setRanks(tracked);
 
   const commit = useCallback((table: Table, txns: Txn[]) => {
     tableRef.current = table;
@@ -327,7 +330,7 @@ export default function MonopolyCashTracker() {
     setLevels({});
     setMortgages({});
     setCenterPot(0);
-    setRanks({});
+    setRanks(NO_RANKS);
     setTakeovers([]);
     setShortfall(null);
     setRequests([]);
@@ -367,7 +370,6 @@ export default function MonopolyCashTracker() {
   };
 
   const passGo = (playerId: string) => {
-    setRanks(rules.ranksOf(tableRef.current.game));
     adjustCash(playerId, 200, "Pass GO");
     tellBanker(`${getPlayer(playerId)?.name} passed GO and collected $200.`);
   };
@@ -470,7 +472,7 @@ export default function MonopolyCashTracker() {
       setMortgages(data.mortgages ?? {});
       setEvenBuildEnforced(data.evenBuildEnforced ?? true);
       setSupply(data.supply ?? DEFAULT_SUPPLY);
-      setRanks(data.ranks ?? {});
+      setRanks(data.ranks?.now ? data.ranks : NO_RANKS);
       setTakeovers(data.takeovers ?? []);
       setCenterPot(data.centerPot ?? 0);
       setRequests([]);

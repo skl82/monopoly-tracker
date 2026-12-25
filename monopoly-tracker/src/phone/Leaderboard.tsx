@@ -45,7 +45,7 @@ export default function Leaderboard({ game, meId, ranks, onClose }: { game: Game
           );
         })}
       </ol>
-      <p className="mt-3 text-xs text-white/60">Arrows show who moved since someone last passed GO. A mortgaged property counts for half its price.</p>
+      <p className="mt-3 text-xs text-white/60">Updates as money and properties move. Arrows show who just went up or down. A mortgaged property counts for half its price.</p>
     </Sheet>
   );
 }
