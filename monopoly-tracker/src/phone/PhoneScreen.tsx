@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   COLORS,
+  earning,
   getProperty,
   isMortgaged,
   levelOf,
@@ -398,13 +399,13 @@ function PropertySheet({ name, view, game, locked, send, onHouses, onClose }: { 
   const asked = view.bank.some((b) => b.kind === "lift" && b.property === name);
   const cantMortgage = mortgaged ? unmortgageProblem(game, me.id, name) : mortgageProblem(game, me.id, name);
   const r = prop.rents;
-  const owned = me.properties.filter((n) => getProperty(n)?.kind === prop.kind).length;
+  const count = earning(game, me, prop.color);
   // Every rent this property can charge, with the one it charges now marked.
   const rents: [string, string, boolean][] = r
-    ? [["Alone", r.site], ["Set", r.set], ["1", r.h1], ["2", r.h2], ["3", r.h3], ["4", r.h4], ["Hotel", r.hotel]].map(([label, n], i) => [`${label}`, money(Number(n)), i === (level > 0 ? level + 1 : full ? 1 : 0)])
+    ? [["Alone", r.site], ["Set", r.set], ["1", r.h1], ["2", r.h2], ["3", r.h3], ["4", r.h4], ["Hotel", r.hotel]].map(([label, n], i) => [`${label}`, money(Number(n)), i === (level > 0 ? level + 1 : count === COLORS[prop.color].setSize ? 1 : 0)])
     : prop.kind === "railroad"
-      ? [25, 50, 100, 200].map((n, i) => [`${i + 1} owned`, money(n), i + 1 === owned])
-      : [["1 owned", "4× dice", owned === 1], ["2 owned", "10× dice", owned === 2]];
+      ? [25, 50, 100, 200].map((n, i) => [`${i + 1} owned`, money(n), i + 1 === count])
+      : [["1 owned", "4× dice", count === 1], ["2 owned", "10× dice", count === 2]];
   return (
     <Sheet title={name} color={bandColor(prop.color)} note={mortgaged ? "Mortgaged, so no rent. The banker has to approve lifting it." : r ? "Rent by number of houses" : "Rent"} onClose={onClose}>
       <dl className="mb-3 grid gap-1" style={{ gridTemplateColumns: `repeat(${rents.length}, minmax(0, 1fr))` }}>

@@ -28,6 +28,17 @@ test("rent follows the board: site, full set, houses, hotel, railroads, utilitie
   assert.equal(r.rentFor(game([player("a", 0, BLUES)], { mortgages: { Boardwalk: true } }), "Boardwalk"), 0);
 });
 
+test("mortgaged properties don't raise the rent on the rest of their group", () => {
+  const rails = ["Reading Railroad", "Pennsylvania Railroad", "B. & O. Railroad", "Short Line"];
+  const rail = (mortgages: Record<string, boolean>) => r.rentFor(game([player("a", 0, rails)], { mortgages }), "Short Line");
+  assert.equal(rail({}), 200);
+  assert.equal(rail({ "Reading Railroad": true }), 100);
+  assert.equal(rail({ "Reading Railroad": true, "B. & O. Railroad": true, "Pennsylvania Railroad": true }), 25);
+  assert.equal(rail({ "Short Line": true }), 0);
+  assert.equal(r.rentFor(game([player("a", 0, ["Water Works", "Electric Company"])], { mortgages: { "Electric Company": true } }), "Water Works", 7), 28);
+  assert.equal(r.rentFor(game([player("a", 0, BLUES)], { mortgages: { "Park Place": true } }), "Boardwalk"), 50);
+});
+
 test("the full set is needed to build, with even building on or off", () => {
   for (const evenBuildEnforced of [true, false]) {
     const g = game([player("a", 1000, ["Boardwalk"])], { evenBuildEnforced });

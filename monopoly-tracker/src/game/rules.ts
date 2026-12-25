@@ -377,17 +377,21 @@ export function unmortgage(game: GameState, playerId: string, name: string): Out
 }
 
 // ===== Rent =====
+/** How many in a group the player owns that can charge rent. Mortgaged ones don't raise the rent on the others. */
+export const earning = (game: GameState, player: Player, color: ColorKey) =>
+  player.properties.filter((n) => getProperty(n)?.color === color && !isMortgaged(game, n)).length;
+
 export function rentFor(game: GameState, name: string, diceTotal?: number): number {
   const prop = getProperty(name);
   const owner = ownerOf(game, name);
   if (!prop || !owner || isMortgaged(game, name)) return 0;
-  const owned = (kind: Property["kind"]) => owner.properties.filter((n) => getProperty(n)?.kind === kind).length;
-  if (prop.kind === "railroad") return [0, 25, 50, 100, 200][owned("railroad")] || 25;
-  if (prop.kind === "utility") return (diceTotal || 0) * (owned("utility") >= 2 ? 10 : 4);
+  const count = earning(game, owner, prop.color);
+  if (prop.kind === "railroad") return [25, 50, 100, 200][count - 1];
+  if (prop.kind === "utility") return (diceTotal || 0) * (count >= 2 ? 10 : 4);
   const r = prop.rents;
   if (!r) return 0;
   const level = levelOf(game, name);
-  if (level === 0) return ownsFullSet(owner, prop.color) ? r.set : r.site;
+  if (level === 0) return count === COLORS[prop.color].setSize ? r.set : r.site;
   return [r.h1, r.h2, r.h3, r.h4, r.hotel][level - 1];
 }
 
