@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { COLORS, PROPERTIES, earning, getProperty, isMortgaged, levelOf, money, mortgageValue, ownerOf, rentFor, type ColorKey, type GameState } from "../game/rules.ts";
+import { COLORS, PROPERTIES, getProperty, isMortgaged, levelOf, money, mortgageValue, ownedIn, ownerOf, rentFor, type ColorKey, type GameState } from "../game/rules.ts";
 import { bandColor } from "./look.ts";
 import { Choice, Pips, Sheet } from "./parts";
 
@@ -74,7 +74,7 @@ export function Rents({ name, game }: { name: string; game: GameState }) {
   const prop = getProperty(name)!;
   const owner = ownerOf(game, name);
   const level = levelOf(game, name);
-  const count = owner ? earning(game, owner, prop.color) : 0;
+  const count = owner ? ownedIn(owner, prop.color) : 0;
   const charging = !!owner && !isMortgaged(game, name);
   const r = prop.rents;
   const rents: [string, string, boolean][] = r

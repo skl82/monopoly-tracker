@@ -460,15 +460,14 @@ export const replayJail = (game: GameState, playerId: string | undefined, jail: 
 });
 
 // ===== Rent =====
-/** How many in a group the player owns that can charge rent. Mortgaged ones don't raise the rent on the others. */
-export const earning = (game: GameState, player: Player, color: ColorKey) =>
-  player.properties.filter((n) => getProperty(n)?.color === color && !isMortgaged(game, n)).length;
+/** How many in a group the player owns. Mortgaged ones charge nothing themselves, but still count toward the rent on the others. */
+export const ownedIn = (player: Player, color: ColorKey) => player.properties.filter((n) => getProperty(n)?.color === color).length;
 
 export function rentFor(game: GameState, name: string, diceTotal?: number): number {
   const prop = getProperty(name);
   const owner = ownerOf(game, name);
   if (!prop || !owner || isMortgaged(game, name)) return 0;
-  const count = earning(game, owner, prop.color);
+  const count = ownedIn(owner, prop.color);
   if (prop.kind === "railroad") return [25, 50, 100, 200][count - 1];
   if (prop.kind === "utility") return (diceTotal || 0) * (count >= 2 ? 10 : 4);
   const r = prop.rents;
