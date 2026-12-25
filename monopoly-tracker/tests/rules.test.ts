@@ -177,3 +177,13 @@ test("a hotel can be sold whole when the bank has no houses to swap for it", () 
   const sold = ok(r.changeHouses(g, "a", "dark-blue", { Boardwalk: -5, "Park Place": -5 })).game;
   assert.deepEqual([cash(sold, "a"), r.bankStock(sold)], [1000, { houses: 0, hotels: 12 }]);
 });
+
+test("net worth counts cash, properties and buildings, and mortgaging doesn't change it", () => {
+  const g = game([player("a", 500, [...BLUES, "Short Line"]), player("b", 2000), player("c", 2000), { ...player("d", 9000), out: true }], { levels: { Boardwalk: 5, "Park Place": 4 } });
+  assert.deepEqual(r.worthOf(g, g.players[0]), { cash: 500, properties: 950, buildings: 1800, total: 3250 });
+  const m = ok(r.mortgage(g, "a", "Short Line")).game;
+  assert.deepEqual(r.worthOf(m, m.players[0]), { cash: 600, properties: 850, buildings: 1800, total: 3250 });
+  const built = ok(r.build(g, "a", "Park Place")).game;
+  assert.equal(r.worthOf(built, built.players[0]).total, 3250);
+  assert.deepEqual(r.standings(g).map((s) => [s.player.id, s.rank]), [["a", 1], ["b", 2], ["c", 2]], "ties share a rank and players who are out have none");
+});

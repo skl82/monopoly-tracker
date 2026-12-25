@@ -26,6 +26,7 @@ import {
   type HouseChanges,
   type Outcome,
   type Player,
+  type Ranks,
   type Supply,
   type Txn,
 } from "./rules.ts";
@@ -50,7 +51,7 @@ export type BankRequest = { id: string; playerId: string } & (
   | { kind: "houses"; color: ColorKey; changes: HouseChanges }
 );
 
-export type Table = { game: GameState; requests: RentRequest[]; bank: BankRequest[]; /** Cash in the center pot. */ pot: number };
+export type Table = { game: GameState; requests: RentRequest[]; bank: BankRequest[]; /** Cash in the center pot. */ pot: number; /** Ranks when someone last passed GO. */ ranks?: Ranks };
 
 export type PhoneAction =
   | { do: "rent"; payerId: string; property: string; dice?: number }
@@ -328,11 +329,13 @@ export function answerBank(table: Table, id: string, approve: boolean): TableOut
 export const withoutPlayer = (requests: RentRequest[], playerId: string) =>
   requests.filter((r) => r.ownerId !== playerId && r.payerId !== playerId);
 
-/** What one phone gets to see: its own player in full, and only the names of the others. */
+/** What one phone gets to see. Money and properties are open to everyone, but requests and history are only a player's own. */
 export type PhoneView = {
   me: Player;
-  others: { id: string; name: string; out: boolean }[];
-  /** The whole board's, to know how many houses the bank has left. */
+  others: Player[];
+  pot: number;
+  ranks: Ranks;
+  /** The whole board's, for the leaderboard and to know how many houses the bank has left. */
   levels: Record<string, number>;
   mortgages: Record<string, boolean>;
   evenBuildEnforced: boolean;
@@ -401,12 +404,13 @@ export function viewFor(table: Table, playerId: string, history: Txn[] = []): Ph
   const me = playerById(table.game, playerId);
   if (!me) return null;
   const { game, requests } = table;
-  const mine = <T,>(all: Record<string, T>) => Object.fromEntries(me.properties.filter((n) => n in all).map((n) => [n, all[n]]));
   return {
     me,
-    others: game.players.filter((p) => p.id !== playerId).map((p) => ({ id: p.id, name: p.name, out: !!p.out })),
+    others: game.players.filter((p) => p.id !== playerId),
+    pot: table.pot,
+    ranks: table.ranks ?? {},
     levels: game.levels,
-    mortgages: mine(game.mortgages),
+    mortgages: game.mortgages,
     evenBuildEnforced: game.evenBuildEnforced,
     supply: game.supply,
     owe: requests.filter((r) => r.payerId === playerId),
@@ -416,9 +420,9 @@ export function viewFor(table: Table, playerId: string, history: Txn[] = []): Ph
   };
 }
 
-/** Lets the phone run the same rule checks on its own slice of the game, to label its buttons. */
+/** Lets the phone run the same rule checks as the banker's browser, to label its buttons. */
 export const gameFromView = (view: PhoneView): GameState => ({
-  players: [view.me],
+  players: [view.me, ...view.others],
   levels: view.levels,
   mortgages: view.mortgages,
   evenBuildEnforced: view.evenBuildEnforced,

@@ -96,11 +96,11 @@ test("amounts and identities a phone makes up are ignored", () => {
     assert.equal(parseAction(bad), null);
 });
 
-test("a phone sees its own numbers and only names for everyone else", () => {
+test("a phone sees everyone's money and properties, but only its own requests", () => {
   const t = run(start(), "ana", { do: "rent", payerId: "ben", property: "Boardwalk" }).table;
   const cal = viewFor(t, "cal")!;
-  assert.deepEqual(cal.others, [{ id: "ana", name: "Ana", out: false }, { id: "ben", name: "Ben", out: false }]);
-  assert.deepEqual([cal.owe, cal.asked, cal.mortgages], [[], [], {}]);
+  assert.deepEqual(cal.others, [t.game.players[0], t.game.players[1]]);
+  assert.deepEqual([cal.owe, cal.asked, cal.bank, cal.history], [[], [], [], []]);
   assert.equal(viewFor(t, "ben")!.owe.length, 1);
   assert.equal(viewFor(t, "nobody"), null);
 });

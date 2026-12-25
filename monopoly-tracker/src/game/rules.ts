@@ -440,6 +440,35 @@ export function mostTheyCanRaise(game: GameState, playerId: string): number {
   );
 }
 
+// ===== Net worth =====
+export type Worth = { cash: number; properties: number; buildings: number; total: number };
+
+/**
+ * Cash, properties at their price and buildings at what they cost. A mortgaged property counts for the
+ * half that isn't borrowed, so buying, building and mortgaging don't move anyone up or down by themselves.
+ */
+export function worthOf(game: GameState, player: Player): Worth {
+  const sum = (of: (name: string) => number) => player.properties.reduce((all, name) => all + of(name), 0);
+  const properties = sum((n) => (getProperty(n)?.price ?? 0) - (isMortgaged(game, n) ? mortgageValue(n) : 0));
+  const buildings = sum((n) => levelOf(game, n) * (getProperty(n)?.houseCost ?? 0));
+  return { cash: player.cash, properties, buildings, total: player.cash + properties + buildings };
+}
+
+export type Standing = { player: Player; worth: Worth; /** Players with the same total share a rank. */ rank: number };
+
+/** Everyone still in the game, richest first. */
+export function standings(game: GameState): Standing[] {
+  const all = game.players.filter((p) => !p.out).map((player) => ({ player, worth: worthOf(game, player) }));
+  return all.map((s) => ({ ...s, rank: 1 + all.filter((o) => o.worth.total > s.worth.total).length })).sort((a, b) => a.rank - b.rank);
+}
+
+/** Ranks by player, to compare with later. */
+export type Ranks = Record<string, number>;
+export const ranksOf = (game: GameState): Ranks => Object.fromEntries(standings(game).map((s) => [s.player.id, s.rank]));
+
+/** Most valuable first. */
+export const byValue = (names: string[]) => [...names].sort((a, b) => (getProperty(b)?.price ?? 0) - (getProperty(a)?.price ?? 0));
+
 /** Pays in full or not at all, so a short player never creates money. */
 export function payPlayer(game: GameState, fromId: string, toId: string, amount: number, note: string): Outcome {
   const from = playerById(game, fromId);

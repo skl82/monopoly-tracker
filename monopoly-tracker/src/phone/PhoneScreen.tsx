@@ -1,7 +1,6 @@
 import { useState } from "react";
 import {
   COLORS,
-  earning,
   bankStock,
   getProperty,
   houseRefund,
@@ -13,6 +12,7 @@ import {
   mostTheyCanRaise,
   ownsFullSet,
   planHouses,
+  ranksOf,
   rentFor,
   setNames,
   spreadHouses,
@@ -23,13 +23,12 @@ import {
   type GameState,
   type HouseChanges,
 } from "../game/rules.ts";
-import { gameFromView, buildingsText, housesPrice, type MoneyChip, type PhoneAction, type PhoneView, type RentRequest } from "../game/table.ts";
+import { gameFromView, buildingsText, housesPrice, type MoneyChip, type PhoneView, type RentRequest } from "../game/table.ts";
 import type { PhoneStatus } from "../net/phoneLink.ts";
-
-type Send = (action: PhoneAction) => void;
-
-/** Railroads are near-black on the board, which disappears on this screen. */
-const bandColor = (color: ColorKey) => (color === "railroad" ? "#e5e5ea" : COLORS[color].hex);
+import Gallery, { Rents } from "./Gallery";
+import Leaderboard from "./Leaderboard";
+import { LIGHT, bandColor, boardOrder, ordinal, type Send } from "./look.ts";
+import { Choice, Move, Pips, Sheet, Trend } from "./parts";
 
 /**
  * Two big boxes on black, like StandBy on an iPhone. Money is in one, and the other has the
@@ -61,6 +60,8 @@ export default function PhoneScreen({
   const [housesFor, setHousesFor] = useState<{ color: ColorKey; selling: boolean } | null>(null);
   const [payOpen, setPayOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [boardOpen, setBoardOpen] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
   const [rollFor, setRollFor] = useState<string | null>(null);
 
   const others = view.others.filter((p) => !p.out);
@@ -83,10 +84,9 @@ export default function PhoneScreen({
     else askRent(name);
   };
 
-  // Board order keeps the colors together.
-  const order = Object.keys(COLORS) as ColorKey[];
-  const properties = [...me.properties].sort((a, b) => order.indexOf(getProperty(a)!.color) - order.indexOf(getProperty(b)!.color));
-  const sets = order.filter((c) => COLORS[c].houseCost && ownsFullSet(me, c));
+  const rank = ranksOf(game)[me.id];
+  const properties = boardOrder(me.properties);
+  const sets = (Object.keys(COLORS) as ColorKey[]).filter((c) => COLORS[c].houseCost && ownsFullSet(me, c));
   const singles = properties.filter((n) => !sets.includes(getProperty(n)!.color));
 
   return (
@@ -100,7 +100,13 @@ export default function PhoneScreen({
           ))}
         </div>
         <div className="flex items-center justify-between gap-3">
-          <h1 className="truncate text-4xl font-bold leading-tight">{me.name}</h1>
+          <h1 className="min-w-0">
+            <button className="flex max-w-full items-center gap-2.5 rounded-full bg-white/20 py-1 pl-4 pr-3.5 font-bold" onClick={() => setBoardOpen(true)}>
+              <span className="truncate text-3xl leading-tight">{me.name}</span>
+              {rank && <span className="flex shrink-0 items-center gap-1.5 text-lg">{ordinal(rank)} <span className="text-sm"><Trend by={(view.ranks[me.id] ?? rank) - rank} /></span></span>}
+              <span className="sr-only">Open the leaderboard</span>
+            </button>
+          </h1>
           <span className={`h-3 w-3 shrink-0 rounded-full ${connected ? "bg-emerald-300" : "bg-amber-400"}`} title={connected ? "Connected" : "Reconnecting"} />
         </div>
         <button className="flex flex-1 items-center text-left" style={{ containerType: "inline-size" }} aria-label={`${money(me.cash)}. Show your history`} onClick={() => setHistoryOpen(true)}>
@@ -108,10 +114,16 @@ export default function PhoneScreen({
           <span className="font-bold leading-none tracking-tight tabular-nums" style={{ fontSize: `min(7.5rem, ${Math.round(160 / money(me.cash).length)}cqw)` }} data-testid="cash">{money(me.cash)}</span>
         </button>
         {connected ? (
-          <div className="flex items-center justify-between gap-2">
-            {!me.out && <button className="-mb-1 -ml-1 h-11 shrink-0 rounded-full bg-white/20 px-4 text-sm font-bold" onClick={() => setPayOpen(true)}>Pay Players/Center</button>}
-            <p className="truncate font-semibold text-white/75">{me.properties.length} {me.properties.length === 1 ? "property" : "properties"}</p>
-          </div>
+          <>
+            <p className="mb-2 flex justify-between gap-2 text-sm font-semibold text-white/75">
+              <span>Center pot <b className="tabular-nums text-white">{money(view.pot)}</b></span>
+              <span className="truncate">{me.properties.length} {me.properties.length === 1 ? "property" : "properties"}</span>
+            </p>
+            <div className="-mx-1 -mb-1 flex gap-2 text-sm font-bold">
+              {!me.out && <button className="h-11 flex-1 truncate rounded-full bg-white/20 px-3" onClick={() => setPayOpen(true)}>Pay Players/Center</button>}
+              <button className="h-11 shrink-0 rounded-full bg-white/20 px-4" onClick={() => setGalleryOpen(true)}>All properties</button>
+            </div>
+          </>
         ) : (
           <p className="rounded-2xl bg-black/30 px-3 py-2 text-sm text-amber-200">{status.state === "stopped" ? status.reason : (status.reason ?? "Reconnecting") + (status.reason ? " Trying again." : "")}</p>
         )}
@@ -176,12 +188,14 @@ export default function PhoneScreen({
       {opened && !me.out && <PropertySheet name={opened} view={view} game={game} locked={locked} send={send} onHouses={(color, selling) => { setOpenName(null); setHousesFor({ color, selling }); }} onClose={() => setOpenName(null)} />}
       {housesFor && sets.includes(housesFor.color) && !me.out && <HousesSheet {...housesFor} view={view} game={game} locked={locked} send={send} onClose={() => setHousesFor(null)} />}
       {payOpen && !me.out && <PaySheet cash={me.cash} others={others} locked={locked} send={send} onClose={() => setPayOpen(false)} />}
+      {boardOpen && <Leaderboard game={game} meId={me.id} ranks={view.ranks} onClose={() => setBoardOpen(false)} />}
+      {galleryOpen && <Gallery game={game} meId={me.id} onClose={() => setGalleryOpen(false)} />}
       {historyOpen && (
         <Sheet title="Your history" onClose={() => setHistoryOpen(false)}>
           {view.history.length === 0 ? (
             <p className="py-4 text-center text-white/60">Nothing yet.</p>
           ) : (
-            <ul className="max-h-[55dvh] divide-y divide-white/10 overflow-y-auto overscroll-contain">
+            <ul className="divide-y divide-white/10">
               {view.history.map((h) => (
                 <li key={h.id} className="flex items-center justify-between gap-4 py-2.5">
                   <span className="min-w-0">
@@ -234,16 +248,12 @@ function PaySheet({ cash, others, locked, send, onClose }: { cash: number; other
             ? `Pay ${payees} ${money(amount)}${to.length > 1 ? " each" : ""}`
             : `Pay ${money(total)}`;
   const press = (key: string) => setTyped((t) => (key === "⌫" ? t.slice(0, -1) : `${t}${key}`.replace(/^0+/, "").slice(0, 5)));
-  const choice = (on: boolean) => `h-11 rounded-xl font-bold disabled:opacity-40 ${on ? "bg-white text-black" : "text-white/70"}`;
   return (
     <Sheet title="Pay Players/Center" onClose={onClose}>
       <div className="grid gap-3 sm:grid-cols-2 sm:grid-rows-[1fr_auto]">
         <div className="flex min-w-0 flex-col gap-2.5 sm:col-start-2 sm:row-start-1">
           <p className={`text-center text-5xl font-bold leading-none tabular-nums ${amount === 0 ? "text-white/40" : ""}`} aria-live="polite" aria-label={`Amount ${money(amount)}`}>{money(amount)}</p>
-          <div className="grid grid-cols-2 rounded-2xl bg-black/40 p-1" role="group" aria-label="Pay to">
-            <button className={choice(!toPlayers)} aria-pressed={!toPlayers} onClick={() => setToPlayers(false)}>Center</button>
-            <button className={choice(toPlayers)} aria-pressed={toPlayers} disabled={others.length === 0} onClick={() => setToPlayers(true)}>Players</button>
-          </div>
+          <Choice label="Pay to" options={[{ value: "center", label: "Center" }, { value: "players", label: "Players", off: others.length === 0 }]} value={toPlayers ? "players" : "center"} onChange={(to) => setToPlayers(to === "players")} />
           {toPlayers && (
             <div className="no-scrollbar no-overscroll flex gap-2 overflow-x-auto rounded-full" role="group" aria-label="Players to pay">
               {others.map((p) => {
@@ -286,9 +296,6 @@ function Waiting({ locked, onCancel, children }: { locked: boolean; onCancel: ()
     </div>
   );
 }
-
-/** These band colors are too light for white text. */
-const LIGHT: ColorKey[] = ["light-blue", "orange", "yellow"];
 
 /** While picking what someone landed on, the tiles to pick from light up and their rent stands out. */
 const tileFill = (mortgaged: boolean, asking: boolean) => (mortgaged ? "bg-red-900" : asking ? "bg-[#545458]" : "bg-[#2c2c2e]");
@@ -354,16 +361,6 @@ function PropertyTile({ name, game, asking, locked, onTap }: { name: string; gam
   );
 }
 
-/** Green houses and a red hotel, like the pieces. */
-const Pips = ({ level }: { level: number }) =>
-  level === 0 ? null : (
-    <span className="flex gap-0.5" aria-label={level === 5 ? "Hotel" : `${level} ${level === 1 ? "house" : "houses"}`}>
-      {level === 5 ? <Pip wide /> : Array.from({ length: level }, (_, i) => <Pip key={i} />)}
-    </span>
-  );
-
-const Pip = ({ wide = false }: { wide?: boolean }) => <span className={`h-2 rounded-[2px] ring-1 ring-black/40 ${wide ? "w-5 bg-red-500" : "w-2 bg-emerald-400"}`} />;
-
 function Owed({ request: r, from, game, cash, most, locked, send }: { request: RentRequest; from: string; game: GameState; cash: number; most: number; locked: boolean; send: Send }) {
   const [sure, setSure] = useState(false);
   const short = r.amount - cash;
@@ -395,29 +392,13 @@ function PropertySheet({ name, view, game, locked, send, onHouses, onClose }: { 
   const prop = getProperty(name);
   if (!prop) return null;
   const { me } = view;
-  const level = levelOf(game, name);
   const full = ownsFullSet(me, prop.color);
   const mortgaged = isMortgaged(game, name);
   const asked = view.bank.some((b) => b.kind === "lift" && b.property === name);
   const cantMortgage = mortgaged ? unmortgageProblem(game, me.id, name) : mortgageProblem(game, me.id, name);
-  const r = prop.rents;
-  const count = earning(game, me, prop.color);
-  // Every rent this property can charge, with the one it charges now marked.
-  const rents: [string, string, boolean][] = r
-    ? [["Alone", r.site], ["Set", r.set], ["1", r.h1], ["2", r.h2], ["3", r.h3], ["4", r.h4], ["Hotel", r.hotel]].map(([label, n], i) => [`${label}`, money(Number(n)), i === (level > 0 ? level + 1 : count === COLORS[prop.color].setSize ? 1 : 0)])
-    : prop.kind === "railroad"
-      ? [25, 50, 100, 200].map((n, i) => [`${i + 1} owned`, money(n), i + 1 === count])
-      : [["1 owned", "4× dice", count === 1], ["2 owned", "10× dice", count === 2]];
   return (
-    <Sheet title={name} color={bandColor(prop.color)} note={mortgaged ? "Mortgaged, so no rent. The banker has to approve lifting it." : r ? "Rent by number of houses" : "Rent"} onClose={onClose}>
-      <dl className="mb-3 grid gap-1" style={{ gridTemplateColumns: `repeat(${rents.length}, minmax(0, 1fr))` }}>
-        {rents.map(([label, amount, now]) => (
-          <div key={label} className={`rounded-xl py-1.5 text-center ${now && !mortgaged ? "bg-white text-black" : "bg-white/5"}`} aria-current={(now && !mortgaged) || undefined}>
-            <dt className="text-[0.6875rem] opacity-60">{label}</dt>
-            <dd className="text-xs font-bold tabular-nums sm:text-sm">{amount}</dd>
-          </div>
-        ))}
-      </dl>
+    <Sheet title={name} color={bandColor(prop.color)} note={mortgaged ? "Mortgaged, so no rent. The banker has to approve lifting it." : prop.rents ? "Rent by number of houses" : "Rent"} onClose={onClose}>
+      <div className="mb-3"><Rents name={name} game={game} /></div>
       <div className={`grid gap-2 ${full && prop.houseCost ? "grid-cols-3" : "grid-cols-2"}`}>
         {mortgaged ? (
           <Move
@@ -485,18 +466,6 @@ function HousesSheet({ color, selling, view, game, locked, send, onClose }: { co
       </button>
     );
   };
-  const choice = (label: string, on: boolean) => (
-    <button
-      className={`h-10 rounded-xl font-bold ${on ? "bg-white text-black" : "text-white/70"}`}
-      aria-pressed={on}
-      onClick={() => {
-        setSell(label === "Sell");
-        setPicked({});
-      }}
-    >
-      {label}
-    </button>
-  );
   return (
     <Sheet
       title={`${COLORS[color].label} houses`}
@@ -504,11 +473,16 @@ function HousesSheet({ color, selling, view, game, locked, send, onClose }: { co
       note={`The bank has ${Math.max(0, houses)} ${houses === 1 ? "house" : "houses"} and ${Math.max(0, hotels)} ${hotels === 1 ? "hotel" : "hotels"} left. The banker approves it.`}
       onClose={onClose}
     >
-      <div className="mb-3 grid grid-cols-2 rounded-2xl bg-black/40 p-1" role="group" aria-label="Buy or sell">
-        {choice("Buy", !sell)}
-        {choice("Sell", sell)}
-      </div>
-      <div className="mb-3 grid gap-2" style={{ gridTemplateColumns: `repeat(${names.length}, minmax(0, 1fr))` }}>
+      <Choice
+        label="Buy or sell"
+        options={[{ value: "buy", label: "Buy" }, { value: "sell", label: "Sell" }]}
+        value={sell ? "sell" : "buy"}
+        onChange={(way) => {
+          setSell(way === "sell");
+          setPicked({});
+        }}
+      />
+      <div className="my-3 grid gap-2" style={{ gridTemplateColumns: `repeat(${names.length}, minmax(0, 1fr))` }}>
         {names.map((n) => {
           const level = levelOf(shown, n);
           return (
@@ -547,34 +521,5 @@ function HousesSheet({ color, selling, view, game, locked, send, onClose }: { co
       </div>
       {!asked && hint && <p className="mt-3 text-sm text-white/60">{hint}</p>}
     </Sheet>
-  );
-}
-
-function Move({ label, price, off, onClick }: { label: string; price: string; off: boolean; onClick: () => void }) {
-  return (
-    <button className="flex h-16 flex-col items-center justify-center rounded-2xl bg-white/10 px-1 text-sm font-bold disabled:opacity-40" disabled={off} onClick={onClick}>
-      {label}
-      <span className="text-xs font-medium text-white/60">{price}</span>
-    </button>
-  );
-}
-
-function Sheet({ title, note, color, onClose, children }: { title: string; note?: string; color?: string; onClose: () => void; children: React.ReactNode }) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/70 sm:items-center sm:p-4" onClick={onClose}>
-      <div className="w-full max-w-xl rounded-t-[2rem] bg-[#2c2c2e] p-5 pb-8 sm:rounded-[2rem] sm:pb-5" role="dialog" aria-label={title} onClick={(e) => e.stopPropagation()}>
-        <div className="mb-3 flex items-start justify-between gap-3">
-          <div className="flex items-center gap-2">
-            {color && <span className="h-10 w-2.5 rounded-full" style={{ background: color }} />}
-            <div>
-              <h2 className="text-xl font-bold leading-tight">{title}</h2>
-              {note && <p className="text-sm text-white/60">{note}</p>}
-            </div>
-          </div>
-          <button className="-mr-1 -mt-1 h-10 w-10 rounded-full bg-white/10 text-white/70" onClick={onClose} aria-label="Close">✕</button>
-        </div>
-        {children}
-      </div>
-    </div>
   );
 }

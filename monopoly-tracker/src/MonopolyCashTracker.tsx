@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { db, type SavedGame } from "./db";
 import * as rules from "./game/rules.ts";
-import { BANK, CENTER, COLORS, DEFAULT_SUPPLY, PROPERTIES, getProperty, ownsFullSet, type ColorKey, type Outcome, type Player, type Supply, type Txn } from "./game/rules.ts";
+import { BANK, CENTER, COLORS, DEFAULT_SUPPLY, PROPERTIES, getProperty, ownsFullSet, type ColorKey, type Outcome, type Player, type Ranks, type Supply, type Txn } from "./game/rules.ts";
 import { act, answerBank, bustToBank, claimCenter, payCenter, viewFor, withoutPlayer, type BankRequest, type PhoneAction, type RentRequest, type Table, type TableOutcome } from "./game/table.ts";
 import ThemeToggle from "./ThemeToggle";
 import DeviceToggle from "./phone/DeviceToggle";
@@ -73,6 +73,8 @@ export default function MonopolyCashTracker() {
 
   const [rulesOpen, setRulesOpen] = useState<boolean>(false);
   const [evenBuildEnforced, setEvenBuildEnforced] = useState<boolean>(true);
+  // Everyone's rank when someone last passed GO. The leaderboard's arrows compare with it.
+  const [ranks, setRanks] = useState<Ranks>({});
   const [supply, setSupply] = useState<Supply>(DEFAULT_SUPPLY);
   const rulesRef = useRef<HTMLDivElement | null>(null);
   const [hudMenuOpen, setHudMenuOpen] = useState<boolean>(false);
@@ -113,6 +115,7 @@ export default function MonopolyCashTracker() {
           setMortgages(parsed.mortgages ?? {});
           setEvenBuildEnforced(parsed.evenBuildEnforced ?? true);
           setSupply(parsed.supply ?? DEFAULT_SUPPLY);
+          setRanks(parsed.ranks ?? {});
           setCenterPot(parsed.centerPot ?? 0);
           setTheme(parsed.theme === "dark" ? "dark" : "light");
         }
@@ -138,12 +141,12 @@ export default function MonopolyCashTracker() {
       return;
     }
     try {
-      const payload = { players, startingCash, history, customChips, levels, mortgages, evenBuildEnforced, supply, centerPot, theme };
+      const payload = { players, startingCash, history, customChips, levels, mortgages, evenBuildEnforced, supply, ranks, centerPot, theme };
       localStorage.setItem(LS_KEY, JSON.stringify(payload));
     } catch (e) {
       console.error("Save error", e);
     }
-  }, [players, startingCash, history, customChips, levels, mortgages, evenBuildEnforced, supply, centerPot, theme]);
+  }, [players, startingCash, history, customChips, levels, mortgages, evenBuildEnforced, supply, ranks, centerPot, theme]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -219,9 +222,13 @@ export default function MonopolyCashTracker() {
   // The rules in game/rules.ts take the whole game and return the next one. The ref holds the
   // newest game, so two phone messages that land before a re-render don't work from the same copy.
   const tableRef = useRef<Table>({ game: { players: [], levels: {}, mortgages: {}, evenBuildEnforced: true }, requests: [], bank: [], pot: 0 });
+  const table = useMemo<Table>(
+    () => ({ game: { players, levels, mortgages, evenBuildEnforced, supply }, requests, bank: bankAsks, pot: centerPot, ranks }),
+    [players, levels, mortgages, evenBuildEnforced, supply, requests, bankAsks, centerPot, ranks]
+  );
   useLayoutEffect(() => {
-    tableRef.current = { game: { players, levels, mortgages, evenBuildEnforced, supply }, requests, bank: bankAsks, pot: centerPot };
-  }, [players, levels, mortgages, evenBuildEnforced, supply, requests, bankAsks, centerPot]);
+    tableRef.current = table;
+  }, [table]);
 
   const commit = useCallback((table: Table, txns: Txn[]) => {
     tableRef.current = table;
@@ -277,7 +284,7 @@ export default function MonopolyCashTracker() {
   const { refresh: refreshPhones } = phones;
   useEffect(() => {
     refreshPhones();
-  }, [refreshPhones, players, levels, mortgages, evenBuildEnforced, supply, requests, bankAsks, history]);
+  }, [refreshPhones, table, history]);
 
   const addPlayer = (name: string) => {
     if (!name.trim()) return;
@@ -313,6 +320,7 @@ export default function MonopolyCashTracker() {
     setLevels({});
     setMortgages({});
     setCenterPot(0);
+    setRanks({});
     setRequests([]);
     setBankAsks([]);
     phones.setOn(false);
@@ -341,6 +349,12 @@ export default function MonopolyCashTracker() {
       if (!outcome.ok) alert(outcome.reason);
     }
     return false;
+  };
+
+  const passGo = (playerId: string) => {
+    setRanks(rules.ranksOf(tableRef.current.game));
+    adjustCash(playerId, 200, "Pass GO");
+    tellBanker(`${getPlayer(playerId)?.name} passed GO and collected $200.`);
   };
 
   const adjustByBanker = (playerId: string, delta: number, note?: string) => {
@@ -376,6 +390,7 @@ export default function MonopolyCashTracker() {
     mortgages,
     evenBuildEnforced,
     supply,
+    ranks,
     centerPot,
     theme,
   });
@@ -437,6 +452,7 @@ export default function MonopolyCashTracker() {
       setMortgages(data.mortgages ?? {});
       setEvenBuildEnforced(data.evenBuildEnforced ?? true);
       setSupply(data.supply ?? DEFAULT_SUPPLY);
+      setRanks(data.ranks ?? {});
       setCenterPot(data.centerPot ?? 0);
       setRequests([]);
     setBankAsks([]);
@@ -1092,7 +1108,7 @@ export default function MonopolyCashTracker() {
         {phonesOpen && phones.on && <PhonesPanel players={inGame} phones={phones} onClose={() => setPhonesOpen(false)} />}
 
         <Requests
-          table={{ game: { players, levels, mortgages, evenBuildEnforced, supply }, requests, bank: bankAsks, pot: centerPot }}
+          table={table}
           onPay={(r) => {
             const outcome = runAs(r.payerId, { do: "pay", requestId: r.id });
             if (!outcome.ok) alert(outcome.reason);
@@ -1153,7 +1169,7 @@ export default function MonopolyCashTracker() {
                     onAdjust={(delta, note) => adjustByBanker(p.id, delta, note)}
                     onPayCenter={(amount) => contributeToCenter(p.id, amount)}
                     onClaimCenter={() => claimCenterPot(p.id)}
-                    onPassGo={() => adjustCash(p.id, +200, "Pass GO")}
+                    onPassGo={() => passGo(p.id)}
                     onPurchase={(propName, price) => acquireProperty(p.id, propName, price)}
                     onBuild={(propName) => buildOn(p.id, propName)}
                     onSell={(propName) => sellFrom(p.id, propName)}
