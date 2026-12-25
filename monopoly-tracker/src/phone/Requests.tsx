@@ -1,5 +1,5 @@
 import { levelOf, money, mostTheyCanRaise, playerById, setNames, totalHouses, unmortgageCost } from "../game/rules.ts";
-import { housesPrice, housesText, openBank, tryBank, type BankRequest, type RentRequest, type Table } from "../game/table.ts";
+import { buildingsText, housesPrice, openBank, tryBank, type BankRequest, type RentRequest, type Table } from "../game/table.ts";
 
 /**
  * What players have asked for from their phones and nobody has answered yet. Mortgages to lift and houses
@@ -35,12 +35,12 @@ export default function Requests({
                 {b.kind === "lift" ? (
                   <>lift the mortgage on {b.property} for {money(unmortgageCost(b.property))}.</>
                 ) : (
-                  <>{totalHouses(b.changes) > 0 ? "buy" : "sell"} <b>{housesText(b.color, totalHouses(b.changes))}</b> for {money(housesPrice(b.color, totalHouses(b.changes)))}.</>
+                  <>{totalHouses(b.changes) > 0 ? "buy" : "sell"} <b>{buildingsText(table.game, b.color, b.changes)}</b> for {money(housesPrice(b.color, totalHouses(b.changes)))}.</>
                 )}
                 {!after.ok && ` ${after.reason}`}
                 {after.ok && b.kind === "houses" && (
                   <span className="block text-xs text-slate-500">
-                    Houses after: {setNames(b.color).map((n) => `${n} ${levelOf(after.game, n) === 5 ? "hotel" : levelOf(after.game, n)}`).join(", ")}
+                    After: {setNames(b.color).map((n) => `${n} ${levelOf(after.game, n) === 5 ? "hotel" : levelOf(after.game, n)}`).join(", ")}
                   </span>
                 )}
               </span>

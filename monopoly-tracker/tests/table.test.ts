@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { planHouses, spreadHouses, type GameState, type Txn } from "../src/game/rules.ts";
-import { act, answerBank, bustToBank, claimCenter, historyFor, newMoney, openBank, payCenter, parseAction, viewFor, type PhoneAction, type Table } from "../src/game/table.ts";
+import { act, answerBank, buildingsText, bustToBank, claimCenter, historyFor, newMoney, openBank, payCenter, parseAction, viewFor, type PhoneAction, type Table } from "../src/game/table.ts";
 
 const start = (): Table => ({
   requests: [],
@@ -191,7 +191,7 @@ test("house requests that can't work are refused", () => {
   assert.match(refused(t, "ben", brown(-1)), /aren't that many/);
   assert.match(refused(t, "ana", { do: "houses", color: "dark-blue", changes: { Boardwalk: 1 } }), /full Dark Blue set/);
   refused(t, "ana", { do: "houses", color: "railroad", changes: { "Short Line": 1 } });
-  assert.match(refused({ ...t, game: { ...t.game, levels: { "Mediterranean Avenue": 5, "Baltic Avenue": 4 } } }, "ben", brown(2)), /room/);
+  assert.match(refused({ ...t, game: { ...t.game, levels: { "Mediterranean Avenue": 5, "Baltic Avenue": 4 } } }, "ben", brown(2)), /already has a hotel/);
   assert.match(refused({ ...t, game: { ...t.game, mortgages: { "Baltic Avenue": true } } }, "ben", brown(1)), /Unmortgage/);
 
   // Money spent while the request waits: the banker can't approve it. The set traded away: it's gone.
@@ -199,6 +199,27 @@ test("house requests that can't work are refused", () => {
   const change = (more: object): Table => ({ ...table, game: { ...table.game, players: table.game.players.map((p) => (p.id === "ben" ? { ...p, ...more } : p)) } });
   assert.equal(answerBank(change({ cash: 60 }), table.bank[0].id, true).ok, false);
   assert.equal(openBank(change({ properties: ["Baltic Avenue"] })).length, 0);
+});
+
+test("requests call a hotel a hotel", () => {
+  const { game } = start();
+  const names = ["Oriental Avenue", "Vermont Avenue", "Connecticut Avenue"];
+  const text = (levels: number[], changes: number[]) =>
+    buildingsText({ ...game, levels: Object.fromEntries(names.map((n, i) => [n, levels[i]])) }, "light-blue", Object.fromEntries(names.map((n, i) => [n, changes[i]])));
+  assert.equal(text([4, 4, 4], [1, 1, 1]), "3 Light Blue hotels");
+  assert.equal(text([4, 4, 4], [0, 0, 1]), "1 Light Blue hotel");
+  assert.equal(text([3, 3, 4], [1, 1, 1]), "2 Light Blue houses and 1 hotel");
+  assert.equal(text([3, 3, 3], [2, 2, 2]), "3 Light Blue houses and 3 hotels");
+  assert.equal(text([5, 5, 5], [0, 0, -1]), "1 Light Blue hotel");
+  assert.equal(text([5, 4, 4], [-2, -1, -1]), "3 Light Blue houses and 1 hotel");
+
+  const t = start();
+  t.game.players[1] = { ...t.game.players[1], cash: 300, properties: names };
+  t.game.levels = Object.fromEntries(names.map((n) => [n, 4]));
+  const asked = run(t, "ben", { do: "houses", color: "light-blue", changes: spreadHouses(t.game, "light-blue", 3) }).table;
+  const built = answerBank(asked, asked.bank[0].id, true);
+  assert.ok(built.ok);
+  assert.equal(built.notes[0].text, "You bought 3 Light Blue hotels for $150.");
 });
 
 test("the phone's house preview works without crypto.randomUUID, and matches what the bank does", () => {
@@ -237,7 +258,7 @@ test("the banker's even-build switch decides whether houses can go anywhere", ()
   assert.deepEqual([done.table.game.levels, done.table.game.players[0].cash], [{ Boardwalk: 3 }, 2400]);
 
   assert.match(refused(done.table, "ana", put({ Boardwalk: -1, "Park Place": 1 })), /not both/);
-  assert.match(refused(done.table, "ana", put({ Boardwalk: 3 })), /room/);
+  assert.match(refused(done.table, "ana", put({ Boardwalk: 3 })), /only take 2 more/);
   assert.match(refused(done.table, "ana", put({ "Park Place": -1 })), /aren't that many/);
   refused(done.table, "ana", put({ "Baltic Avenue": 1 }));
   // Uneven from before the switch went on: selling has to start from the top.

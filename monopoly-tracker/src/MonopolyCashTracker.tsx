@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent } from "react";
 import { db, type SavedGame } from "./db";
 import * as rules from "./game/rules.ts";
-import { BANK, CENTER, COLORS, PROPERTIES, getProperty, ownsFullSet, type ColorKey, type Outcome, type Player, type Txn } from "./game/rules.ts";
+import { BANK, CENTER, COLORS, DEFAULT_SUPPLY, PROPERTIES, getProperty, ownsFullSet, type ColorKey, type Outcome, type Player, type Supply, type Txn } from "./game/rules.ts";
 import { act, answerBank, bustToBank, claimCenter, payCenter, viewFor, withoutPlayer, type BankRequest, type PhoneAction, type RentRequest, type Table, type TableOutcome } from "./game/table.ts";
 import ThemeToggle from "./ThemeToggle";
 import DeviceToggle from "./phone/DeviceToggle";
@@ -73,6 +73,7 @@ export default function MonopolyCashTracker() {
 
   const [rulesOpen, setRulesOpen] = useState<boolean>(false);
   const [evenBuildEnforced, setEvenBuildEnforced] = useState<boolean>(true);
+  const [supply, setSupply] = useState<Supply>(DEFAULT_SUPPLY);
   const rulesRef = useRef<HTMLDivElement | null>(null);
   const [hudMenuOpen, setHudMenuOpen] = useState<boolean>(false);
   const [diceTotal, setDiceTotal] = useState<number | null>(null);
@@ -111,6 +112,7 @@ export default function MonopolyCashTracker() {
           setLevels(parsed.levels ?? {});
           setMortgages(parsed.mortgages ?? {});
           setEvenBuildEnforced(parsed.evenBuildEnforced ?? true);
+          setSupply(parsed.supply ?? DEFAULT_SUPPLY);
           setCenterPot(parsed.centerPot ?? 0);
           setTheme(parsed.theme === "dark" ? "dark" : "light");
         }
@@ -136,12 +138,12 @@ export default function MonopolyCashTracker() {
       return;
     }
     try {
-      const payload = { players, startingCash, history, customChips, levels, mortgages, evenBuildEnforced, centerPot, theme };
+      const payload = { players, startingCash, history, customChips, levels, mortgages, evenBuildEnforced, supply, centerPot, theme };
       localStorage.setItem(LS_KEY, JSON.stringify(payload));
     } catch (e) {
       console.error("Save error", e);
     }
-  }, [players, startingCash, history, customChips, levels, mortgages, evenBuildEnforced, centerPot, theme]);
+  }, [players, startingCash, history, customChips, levels, mortgages, evenBuildEnforced, supply, centerPot, theme]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -218,8 +220,8 @@ export default function MonopolyCashTracker() {
   // newest game, so two phone messages that land before a re-render don't work from the same copy.
   const tableRef = useRef<Table>({ game: { players: [], levels: {}, mortgages: {}, evenBuildEnforced: true }, requests: [], bank: [], pot: 0 });
   useLayoutEffect(() => {
-    tableRef.current = { game: { players, levels, mortgages, evenBuildEnforced }, requests, bank: bankAsks, pot: centerPot };
-  }, [players, levels, mortgages, evenBuildEnforced, requests, bankAsks, centerPot]);
+    tableRef.current = { game: { players, levels, mortgages, evenBuildEnforced, supply }, requests, bank: bankAsks, pot: centerPot };
+  }, [players, levels, mortgages, evenBuildEnforced, supply, requests, bankAsks, centerPot]);
 
   const commit = useCallback((table: Table, txns: Txn[]) => {
     tableRef.current = table;
@@ -275,7 +277,7 @@ export default function MonopolyCashTracker() {
   const { refresh: refreshPhones } = phones;
   useEffect(() => {
     refreshPhones();
-  }, [refreshPhones, players, levels, mortgages, evenBuildEnforced, requests, bankAsks, history]);
+  }, [refreshPhones, players, levels, mortgages, evenBuildEnforced, supply, requests, bankAsks, history]);
 
   const addPlayer = (name: string) => {
     if (!name.trim()) return;
@@ -373,6 +375,7 @@ export default function MonopolyCashTracker() {
     levels,
     mortgages,
     evenBuildEnforced,
+    supply,
     centerPot,
     theme,
   });
@@ -433,6 +436,7 @@ export default function MonopolyCashTracker() {
       setLevels(data.levels ?? {});
       setMortgages(data.mortgages ?? {});
       setEvenBuildEnforced(data.evenBuildEnforced ?? true);
+      setSupply(data.supply ?? DEFAULT_SUPPLY);
       setCenterPot(data.centerPot ?? 0);
       setRequests([]);
     setBankAsks([]);
@@ -845,6 +849,7 @@ export default function MonopolyCashTracker() {
                 />
               </label>
               <p className="mt-2 text-[11px] text-slate-500">Keeps house builds balanced across each color set (Monopoly rules). Enabled by default.</p>
+              <SupplyFields supply={supply} onChange={setSupply} />
             </div>
           )}
         </div>
@@ -1009,6 +1014,7 @@ export default function MonopolyCashTracker() {
                 />
               </label>
               <p className="mt-1 text-xs text-slate-500">Keeps house builds balanced across color sets.</p>
+              <SupplyFields supply={supply} onChange={setSupply} />
             </div>
             <label className="mt-4 flex items-center justify-between border-t border-slate-200 pt-4 text-sm font-medium">
               <span>Dark mode</span>
@@ -1086,7 +1092,7 @@ export default function MonopolyCashTracker() {
         {phonesOpen && phones.on && <PhonesPanel players={inGame} phones={phones} onClose={() => setPhonesOpen(false)} />}
 
         <Requests
-          table={{ game: { players, levels, mortgages, evenBuildEnforced }, requests, bank: bankAsks, pot: centerPot }}
+          table={{ game: { players, levels, mortgages, evenBuildEnforced, supply }, requests, bank: bankAsks, pot: centerPot }}
           onPay={(r) => {
             const outcome = runAs(r.payerId, { do: "pay", requestId: r.id });
             if (!outcome.ok) alert(outcome.reason);
@@ -1500,6 +1506,37 @@ export default function MonopolyCashTracker() {
 
           <footer className="mt-10 text-center text-xs text-slate-500">Mortgages enabled (10% to lift).</footer>
       </div>
+    </div>
+  );
+}
+
+// ===== Game Rules =====
+/** Houses and hotels in the box. A standard set has 32 and 12, but not every set is standard. */
+function SupplyFields({ supply, onChange }: { supply: Supply; onChange: (next: Supply) => void }) {
+  return (
+    <div className="mt-3 border-t border-slate-200 pt-3">
+      <div className="flex gap-3">
+        {(["houses", "hotels"] as const).map((kind) => (
+          <label key={kind} className="flex-1 text-[12px] font-semibold capitalize text-slate-700">
+            {kind}
+            <input
+              type="number"
+              min={0}
+              // Starts over from the saved number after every change, so an empty box falls back to it.
+              key={supply[kind]}
+              defaultValue={supply[kind]}
+              className="mt-1 w-full rounded border border-slate-300 bg-surface px-2 py-1 text-right"
+              onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()}
+              onBlur={(e) => {
+                const n = parseInt(e.target.value, 10);
+                if (n >= 0) onChange({ ...supply, [kind]: n });
+                e.target.value = String(n >= 0 ? n : supply[kind]);
+              }}
+            />
+          </label>
+        ))}
+      </div>
+      <p className="mt-2 text-[11px] text-slate-500">How many the bank has in total. A standard set is 32 houses and 12 hotels.</p>
     </div>
   );
 }

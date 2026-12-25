@@ -152,3 +152,28 @@ test("houses come off evenly, unless the switch is off", () => {
   ok(r.sell(ok(r.sell(once, "a", "Park Place")).game, "a", "Boardwalk"));
   ok(r.sell({ ...once, evenBuildEnforced: false }, "a", "Boardwalk"));
 });
+
+test("the bank runs out of houses and hotels", () => {
+  const REDS = r.setNames("red");
+  const g = game([player("a", 5000, [...BLUES, ...REDS])], { supply: { houses: 4, hotels: 1 } });
+  assert.deepEqual(r.bankStock(game([])), { houses: 32, hotels: 12 });
+  const three = ok(r.changeHouses(g, "a", "dark-blue", { Boardwalk: 2, "Park Place": 1 })).game;
+  assert.deepEqual(r.bankStock(three), { houses: 1, hotels: 1 });
+  assert.match(refused(r.buildAcrossSet(three, "a", "red")), /out of houses/);
+  const four = ok(r.build(three, "a", "Park Place")).game;
+  for (const o of [r.build(four, "a", "Boardwalk"), r.changeHouses(four, "a", "red", { "Illinois Avenue": 1 })]) assert.match(refused(o), /out of houses/);
+
+  // Going to a hotel hands the four houses back, and there's only one hotel.
+  const eight = { ...g, supply: { houses: 8, hotels: 1 }, levels: { Boardwalk: 4, "Park Place": 4 } };
+  const hotel = ok(r.build(eight, "a", "Boardwalk")).game;
+  assert.deepEqual(r.bankStock(hotel), { houses: 4, hotels: 0 });
+  assert.match(refused(r.build(hotel, "a", "Park Place")), /out of hotels/);
+});
+
+test("a hotel can be sold whole when the bank has no houses to swap for it", () => {
+  const g = game([player("a", 0, BLUES)], { supply: { houses: 0, hotels: 12 }, levels: { Boardwalk: 5, "Park Place": 5 } });
+  assert.match(refused(r.sell(g, "a", "Boardwalk")), /goes back as 4 houses/);
+  assert.match(refused(r.changeHouses(g, "a", "dark-blue", { Boardwalk: -1 })), /enough houses/);
+  const sold = ok(r.changeHouses(g, "a", "dark-blue", { Boardwalk: -5, "Park Place": -5 })).game;
+  assert.deepEqual([cash(sold, "a"), r.bankStock(sold)], [1000, { houses: 0, hotels: 12 }]);
+});

@@ -120,6 +120,10 @@ export const PROPERTIES: Property[] = [
   { name: "Water Works", color: "utility", price: 150, kind: "utility" },
 ];
 
+/** How many houses and hotels are in the box. The banker can change it if their set has more. */
+export type Supply = { houses: number; hotels: number };
+export const DEFAULT_SUPPLY: Supply = { houses: 32, hotels: 12 };
+
 // ===== Game state the rules read and write =====
 export type GameState = {
   players: Player[];
@@ -127,6 +131,8 @@ export type GameState = {
   levels: Record<string, number>;
   mortgages: Record<string, boolean>;
   evenBuildEnforced: boolean;
+  /** Absent in older saves, which means a standard set. */
+  supply?: Supply;
 };
 
 export type Outcome = { ok: true; game: GameState; txns: Txn[] } | { ok: false; reason: string };
@@ -146,6 +152,20 @@ export const ownsFullSet = (player: Player, color: ColorKey) =>
   player.properties.filter((name) => getProperty(name)?.color === color).length === COLORS[color].setSize;
 
 export const setNames = (color: ColorKey) => PROPERTIES.filter((p) => p.color === color).map((p) => p.name);
+
+/** Houses and hotels the bank has left. Below zero if the banker lowered the limit after they were built. */
+export function bankStock(game: GameState): Supply {
+  const { houses, hotels } = game.supply ?? DEFAULT_SUPPLY;
+  const all = Object.values(game.levels);
+  return { houses: houses - all.reduce((sum, n) => sum + (n < 5 ? n : 0), 0), hotels: hotels - all.filter((n) => n === 5).length };
+}
+
+/** What the next step up from this level needs from the bank, if it's run out. */
+const outOf = (game: GameState, level: number) => {
+  const left = bankStock(game);
+  if (level === 4) return left.hotels < 1 ? "The bank is out of hotels." : null;
+  return left.houses < 1 ? "The bank is out of houses." : null;
+};
 
 // ===== Prices =====
 export const mortgageValue = (name: string) => Math.floor((getProperty(name)?.price || 0) / 2);
@@ -181,6 +201,8 @@ export function buildProblem(game: GameState, playerId: string, name: string): s
   if (level >= 5) return `${name} already has a hotel.`;
   if (game.evenBuildEnforced && level > Math.min(...setNames(prop.color).map((n) => levelOf(game, n))))
     return "Add houses evenly across the set (difference of one max).";
+  const none = outOf(game, level);
+  if (none) return none;
   if (owner.cash < prop.houseCost) return `That costs ${money(prop.houseCost)} and ${owner.name} has ${money(owner.cash)}.`;
   return null;
 }
@@ -192,6 +214,9 @@ export function sellProblem(game: GameState, playerId: string, name: string): st
   if (level <= 0) return "No houses to sell there.";
   if (game.evenBuildEnforced && level < Math.max(...setNames(getProperty(name)!.color).map((n) => levelOf(game, n))))
     return "Sell houses evenly across the set, starting with the property that has the most.";
+  // A hotel goes back as four houses, if the bank has them.
+  const { houses } = bankStock(game);
+  if (level === 5 && houses < 4) return `A hotel goes back as 4 houses, and the bank has ${Math.max(0, houses)}. Sell more of the set at once.`;
   return null;
 }
 
@@ -216,20 +241,36 @@ export function unmortgageProblem(game: GameState, playerId: string, name: strin
 }
 
 // ===== Moves =====
-export function build(game: GameState, playerId: string, name: string): Outcome {
-  const problem = buildProblem(game, playerId, name);
-  if (problem) return no(problem);
+type Step = { game: GameState; txns: Txn[] };
+
+// These two don't check anything. The rules above decide, or planHouses does for several at once.
+function addHouse(game: GameState, playerId: string, name: string): Step {
   const cost = getProperty(name)!.houseCost!;
   const next = levelOf(game, name) + 1;
-  const paid = withCash(game, playerId, -cost);
   return {
-    ok: true,
-    game: { ...paid, levels: { ...game.levels, [name]: next } },
+    game: { ...withCash(game, playerId, -cost), levels: { ...game.levels, [name]: next } },
     txns: [
       txn({ kind: "transfer", fromId: playerId, toId: "BANK", amount: cost, note: next === 5 ? `Build HOTEL on ${name}` : `Build house on ${name}` }),
       txn({ kind: "build", playerId, propertyName: name, newLevel: next }),
     ],
   };
+}
+
+function takeHouse(game: GameState, playerId: string, name: string): Step {
+  const level = levelOf(game, name);
+  const refund = houseRefund(name);
+  return {
+    game: { ...withCash(game, playerId, refund), levels: { ...game.levels, [name]: level - 1 } },
+    txns: [
+      txn({ kind: "add", playerId, amount: refund, note: level === 5 ? `Sell HOTEL from ${name}` : `Sell house from ${name}` }),
+      txn({ kind: "sell", playerId, propertyName: name, newLevel: level - 1 }),
+    ],
+  };
+}
+
+export function build(game: GameState, playerId: string, name: string): Outcome {
+  const problem = buildProblem(game, playerId, name);
+  return problem ? no(problem) : { ok: true, ...addHouse(game, playerId, name) };
 }
 
 /** One house on each property in the set that can take one. All of them are paid for, or none are built. */
@@ -258,17 +299,7 @@ export function buildAcrossSet(game: GameState, playerId: string, color: ColorKe
 
 export function sell(game: GameState, playerId: string, name: string): Outcome {
   const problem = sellProblem(game, playerId, name);
-  if (problem) return no(problem);
-  const level = levelOf(game, name);
-  const refund = houseRefund(name);
-  return {
-    ok: true,
-    game: { ...withCash(game, playerId, refund), levels: { ...game.levels, [name]: level - 1 } },
-    txns: [
-      txn({ kind: "add", playerId, amount: refund, note: level === 5 ? `Sell HOTEL from ${name}` : `Sell house from ${name}` }),
-      txn({ kind: "sell", playerId, propertyName: name, newLevel: level - 1 }),
-    ],
-  };
+  return problem ? no(problem) : { ok: true, ...takeHouse(game, playerId, name) };
 }
 
 /** Houses to add to (above 0) or take off (below 0) each property. */
@@ -311,7 +342,7 @@ export function planHouses(game: GameState, playerId: string, color: ColorKey, c
   const mortgaged = names.find((n) => isMortgaged(game, n));
   if (buying && mortgaged) return no(`Unmortgage ${mortgaged} before building in this set.`);
   for (const [name, n] of entries) {
-    if (levelOf(game, name) + n > 5) return no(`${name} doesn't have room for that many.`);
+    if (levelOf(game, name) + n > 5) return no(levelOf(game, name) === 5 ? `${name} already has a hotel.` : `${name} can only take ${5 - levelOf(game, name)} more.`);
     if (levelOf(game, name) + n < 0) return no(`There aren't that many houses on ${name}.`);
   }
   const cost = totalHouses(changes) * houseCost;
@@ -325,11 +356,16 @@ export function planHouses(game: GameState, playerId: string, color: ColorKey, c
     const next = pick(...levelsOf(todo));
     if (game.evenBuildEnforced && next !== pick(...levelsOf(names))) return no(`Even building is on, so houses have to be ${buying ? "added" : "sold"} evenly across the set.`);
     const name = todo.find((n) => (levels[n] || 0) === next)!;
+    const none = buying && outOf({ ...game, levels }, next);
+    if (none) return no(none);
     const step = buying ? 1 : -1;
     levels[name] = next + step;
     left[name] -= step;
     order.push(name);
   }
+  // Selling only has to work out at the end, so hotels can be sold whole when the bank is short of houses.
+  const { houses } = bankStock({ ...game, levels });
+  if (!buying && houses < 0 && houses < bankStock(game).houses) return no("The bank doesn't have enough houses to swap for those hotels. Sell more of the set at once.");
   return { ok: true, order, levels };
 }
 
@@ -340,8 +376,7 @@ export function changeHouses(game: GameState, playerId: string, color: ColorKey,
   let now = game;
   const txns: Txn[] = [];
   for (const name of plan.order) {
-    const step = totalHouses(changes) > 0 ? build(now, playerId, name) : sell(now, playerId, name);
-    if (!step.ok) return step;
+    const step = totalHouses(changes) > 0 ? addHouse(now, playerId, name) : takeHouse(now, playerId, name);
     now = step.game;
     txns.push(...step.txns);
   }

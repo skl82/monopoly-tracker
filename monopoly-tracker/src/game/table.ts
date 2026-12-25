@@ -10,6 +10,7 @@ import {
   getProperty,
   goBankrupt,
   isMortgaged,
+  levelOf,
   money,
   mortgage,
   ownerOf,
@@ -25,6 +26,7 @@ import {
   type HouseChanges,
   type Outcome,
   type Player,
+  type Supply,
   type Txn,
 } from "./rules.ts";
 
@@ -148,7 +150,7 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
         now = paid.game;
         txns.push(...paid.txns);
       }
-      const names = new Intl.ListFormat("en").format(ids.map((id) => playerById(game, id)!.name));
+      const names = list(ids.map((id) => playerById(game, id)!.name));
       return { ok: true, table: { ...table, game: now }, txns, notes: [], news: `${me.name} paid ${names} ${money(amount)}${ids.length > 1 ? " each" : ""}.` };
     }
 
@@ -276,8 +278,25 @@ export const openBank = ({ game, bank }: Table) =>
 export const tryBank = (game: GameState, b: BankRequest): Outcome =>
   b.kind === "lift" ? unmortgage(game, b.playerId, b.property) : changeHouses(game, b.playerId, b.color, b.changes);
 
-/** For example "3 Light Blue houses". */
-export const housesText = (color: ColorKey, count: number) => `${Math.abs(count)} ${COLORS[color].label} ${Math.abs(count) === 1 ? "house" : "houses"}`;
+const list = (parts: string[]) => new Intl.ListFormat("en").format(parts);
+const some = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+
+/**
+ * What a change of houses is in pieces, for example "3 Light Blue houses and 1 hotel".
+ * The fifth step on a property is its hotel, going up or coming down.
+ */
+export function buildingsText(game: GameState, color: ColorKey, changes: HouseChanges): string {
+  let houses = 0;
+  let hotels = 0;
+  for (const [name, n] of Object.entries(changes)) {
+    if (n === 0) continue;
+    const [low, high] = [levelOf(game, name), levelOf(game, name) + n].sort((a, b) => a - b);
+    if (high === 5) hotels += 1;
+    houses += Math.min(high, 4) - low;
+  }
+  const { label } = COLORS[color];
+  return list([houses > 0 && some(houses, `${label} house`), hotels > 0 && some(hotels, houses > 0 ? "hotel" : `${label} hotel`)].filter((t) => t !== false));
+}
 
 /** What the bank is paid for that many houses, or pays for them when they're sold back. */
 export const housesPrice = (color: ColorKey, count: number) =>
@@ -289,10 +308,11 @@ export function answerBank(table: Table, id: string, approve: boolean): TableOut
   if (!request) return no("That request is already settled.");
   const { playerId } = request;
   const count = request.kind === "houses" ? totalHouses(request.changes) : 0;
+  const pieces = request.kind === "houses" ? buildingsText(table.game, request.color, request.changes) : "";
   const bank = table.bank.filter((b) => b.id !== id);
   const note = (text: string): Note[] => [{ playerId, text }];
   if (!approve) {
-    const what = request.kind === "lift" ? `lifting the mortgage on ${request.property}` : `${count > 0 ? "buying" : "selling"} ${housesText(request.color, count)}`;
+    const what = request.kind === "lift" ? `lifting the mortgage on ${request.property}` : `${count > 0 ? "buying" : "selling"} ${pieces}`;
     return { ok: true, table: { ...table, bank }, txns: [], notes: note(`The banker said no to ${what}.`) };
   }
   const done = tryBank(table.game, request);
@@ -300,7 +320,7 @@ export function answerBank(table: Table, id: string, approve: boolean): TableOut
   const said =
     request.kind === "lift"
       ? `The mortgage on ${request.property} is lifted. You paid the bank ${money(unmortgageCost(request.property))}.`
-      : `You ${count > 0 ? "bought" : "sold"} ${housesText(request.color, count)} for ${money(housesPrice(request.color, count))}.`;
+      : `You ${count > 0 ? "bought" : "sold"} ${pieces} for ${money(housesPrice(request.color, count))}.`;
   return { ok: true, table: { ...table, game: done.game, bank }, txns: done.txns, notes: note(said) };
 }
 
@@ -312,9 +332,11 @@ export const withoutPlayer = (requests: RentRequest[], playerId: string) =>
 export type PhoneView = {
   me: Player;
   others: { id: string; name: string; out: boolean }[];
+  /** The whole board's, to know how many houses the bank has left. */
   levels: Record<string, number>;
   mortgages: Record<string, boolean>;
   evenBuildEnforced: boolean;
+  supply?: Supply;
   owe: RentRequest[];
   asked: RentRequest[];
   bank: BankRequest[];
@@ -383,9 +405,10 @@ export function viewFor(table: Table, playerId: string, history: Txn[] = []): Ph
   return {
     me,
     others: game.players.filter((p) => p.id !== playerId).map((p) => ({ id: p.id, name: p.name, out: !!p.out })),
-    levels: mine(game.levels),
+    levels: game.levels,
     mortgages: mine(game.mortgages),
     evenBuildEnforced: game.evenBuildEnforced,
+    supply: game.supply,
     owe: requests.filter((r) => r.payerId === playerId),
     asked: requests.filter((r) => r.ownerId === playerId),
     bank: openBank(table).filter((b) => b.playerId === playerId),
@@ -399,4 +422,5 @@ export const gameFromView = (view: PhoneView): GameState => ({
   levels: view.levels,
   mortgages: view.mortgages,
   evenBuildEnforced: view.evenBuildEnforced,
+  supply: view.supply,
 });
