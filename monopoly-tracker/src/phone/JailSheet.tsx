@@ -3,8 +3,8 @@ import type { JailMove, PhoneView } from "../game/table.ts";
 import type { Send } from "./look.ts";
 import { Sheet } from "./parts";
 
-/** Stays up while a player is in jail. Closing it only tucks it away behind the Jail button, since they can still collect rent. */
-export default function JailSheet({ me, locked, send, onRaise, onClose }: { me: PhoneView["me"]; locked: boolean; send: Send; onRaise: () => void; onClose: () => void }) {
+/** Stays up while a player is in jail. Closing it only tucks it away behind the Jail button, since they can still trade, build and mortgage. */
+export default function JailSheet({ me, noRent, locked, send, onRaise, onClose }: { me: PhoneView["me"]; /** This game's rules stop rent for anyone in jail. */ noRent: boolean; locked: boolean; send: Send; onRaise: () => void; onClose: () => void }) {
   const go = (how: JailMove) => send({ do: "jail", how });
   const button = (label: string, sub: string, onClick: () => void, main = false) => (
     <button className={`flex min-h-16 flex-col items-center justify-center rounded-2xl px-3 py-2 text-center font-bold leading-tight disabled:opacity-40 ${main ? "bg-[#0a84ff]" : "bg-white/10"}`} disabled={locked} onClick={onClick}>
@@ -14,7 +14,7 @@ export default function JailSheet({ me, locked, send, onRaise, onClose }: { me: 
   );
   if (me.jail === undefined)
     return (
-      <Sheet title="Going to jail?" note="Go straight there. Don't pass GO, and don't collect $200. Your turn ends, even if you rolled doubles." onClose={onClose}>
+      <Sheet title="Going to jail?" note={`Go straight there. Don't pass GO, and don't collect $200. Your turn ends, even if you rolled doubles.${noRent ? " You can't collect rent until you're out." : ""}`} onClose={onClose}>
         <div className="grid">{button("I'm in jail", "Your choices show up here", () => {
           go("in");
           onClose();
@@ -38,7 +38,7 @@ export default function JailSheet({ me, locked, send, onRaise, onClose }: { me: 
         {last ? button("No doubles", short ? `You have ${money(me.cash)}. Raise the rest` : `Pay ${money(JAIL_FINE)} and move that roll`, () => fine("missed")) : button("No doubles", "Stay in, your turn is over", () => go("missed"))}
         {button("Use a card", "Get Out of Jail Free, then roll", () => go("card"))}
       </div>
-      <p className="mt-3 text-sm text-white/60">You can still collect rent, trade, build and mortgage from here.</p>
+      <p className="mt-3 text-sm text-white/60">{noRent ? "You can't collect rent until you're out, but you can still trade, build and mortgage." : "You can still collect rent, trade, build and mortgage from here."}</p>
     </Sheet>
   );
 }

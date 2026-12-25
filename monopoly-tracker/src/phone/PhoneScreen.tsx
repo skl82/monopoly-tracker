@@ -6,6 +6,7 @@ import {
   getProperty,
   houseRefund,
   isMortgaged,
+  jailStopsRent,
   levelOf,
   money,
   mortgageInterest,
@@ -77,7 +78,8 @@ export default function PhoneScreen({
   const [rollFor, setRollFor] = useState<string | null>(null);
 
   const others = view.others.filter((p) => !p.out);
-  const picked = others.find((p) => p.id === pickedId);
+  const noRent = jailStopsRent(game, me);
+  const picked = noRent ? undefined : others.find((p) => p.id === pickedId);
   const opened = openName && me.properties.includes(openName) ? openName : null;
   const connected = status.state === "joined";
   const locked = busy || !connected;
@@ -178,7 +180,8 @@ export default function PhoneScreen({
                 <button
                   key={p.id}
                   aria-pressed={p.id === picked?.id}
-                  className={`h-14 min-w-24 max-w-40 shrink-0 truncate rounded-2xl px-4 text-lg font-bold ${p.id === picked?.id ? "bg-[#0a84ff]" : "bg-white/10"}`}
+                  disabled={noRent}
+                  className={`h-14 min-w-24 max-w-40 shrink-0 truncate rounded-2xl px-4 text-lg font-bold disabled:opacity-40 ${p.id === picked?.id ? "bg-[#0a84ff]" : "bg-white/10"}`}
                   onClick={() => setPickedId(p.id === picked?.id ? null : p.id)}
                 >
                   {p.name}
@@ -187,7 +190,7 @@ export default function PhoneScreen({
             </div>
             <div className="flex items-center gap-3 py-2.5 text-sm font-semibold text-white/60">
               <span className="h-px flex-1 bg-white/20" />
-              landed on
+              {noRent ? "No rent while you're in jail" : "landed on"}
               <span className="h-px flex-1 bg-white/20" />
             </div>
             {properties.length === 0 ? (
@@ -212,7 +215,7 @@ export default function PhoneScreen({
       {opened && !me.out && <PropertySheet name={opened} view={view} game={game} locked={locked} send={send} onHouses={(color, selling) => { setOpenName(null); setHousesFor({ color, selling }); }} onClose={() => setOpenName(null)} />}
       {housesFor && sets.includes(housesFor.color) && !me.out && <HousesSheet {...housesFor} view={view} game={game} locked={locked} send={send} onClose={() => setHousesFor(null)} />}
       {payOpen && !me.out && <PaySheet me={me} others={others} game={game} locked={locked} send={send} onRaise={(amount) => setNeed({ amount })} onClose={() => setPayOpen(false)} />}
-      {(inJail ? !jailHidden : askJail) && !me.out && <JailSheet me={me} locked={locked} send={send} onRaise={() => setNeed({ amount: JAIL_FINE })} onClose={() => (inJail ? setJailHidden(true) : setAskJail(false))} />}
+      {(inJail ? !jailHidden : askJail) && !me.out && <JailSheet me={me} noRent={view.jailRent === false} locked={locked} send={send} onRaise={() => setNeed({ amount: JAIL_FINE })} onClose={() => (inJail ? setJailHidden(true) : setAskJail(false))} />}
       {boardOpen && <Leaderboard game={game} meId={me.id} ranks={view.ranks} onClose={() => setBoardOpen(false)} />}
       {galleryOpen && <Gallery game={game} meId={me.id} onClose={() => setGalleryOpen(false)} />}
       {historyOpen && (
@@ -360,7 +363,7 @@ function PropertySheet({ name, view, game, locked, send, onHouses, onClose }: { 
   const asked = view.bank.some((b) => b.kind === "lift" && b.property === name);
   const cantMortgage = mortgaged ? unmortgageProblem(game, me.id, name) : mortgageProblem(game, me.id, name);
   return (
-    <Sheet title={name} color={bandColor(prop.color)} note={mortgaged ? "Mortgaged, so no rent. The banker has to approve lifting it." : prop.rents ? "Rent by number of houses" : "Rent"} onClose={onClose}>
+    <Sheet title={name} color={bandColor(prop.color)} note={mortgaged ? "Mortgaged, so no rent. The banker has to approve lifting it." : jailStopsRent(game, me) ? "No rent while you're in jail" : prop.rents ? "Rent by number of houses" : "Rent"} onClose={onClose}>
       <div className="mb-3"><Rents name={name} game={game} /></div>
       <div className={`grid gap-2 ${full && prop.houseCost ? "grid-cols-3" : "grid-cols-2"}`}>
         {mortgaged ? (

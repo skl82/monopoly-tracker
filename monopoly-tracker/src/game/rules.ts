@@ -141,6 +141,8 @@ export type GameState = {
   evenBuildEnforced: boolean;
   /** Absent in older saves, which means a standard set. */
   supply?: Supply;
+  /** Whether players in jail collect rent. Absent in older saves, which means they do, as in the official rules. */
+  jailRent?: boolean;
 };
 
 export type Outcome = { ok: true; game: GameState; txns: Txn[] } | { ok: false; reason: string };
@@ -463,6 +465,10 @@ export const replayJail = (game: GameState, playerId: string | undefined, jail: 
 /** How many in a group the player owns. Mortgaged ones charge nothing themselves, but still count toward the rent on the others. */
 export const ownedIn = (player: Player, color: ColorKey) => player.properties.filter((n) => getProperty(n)?.color === color).length;
 
+/** With the house rule on, a player in jail can't collect any rent. */
+export const jailStopsRent = (game: GameState, player: Player) => game.jailRent === false && player.jail !== undefined;
+
+/** What the board says a property charges. `jailStopsRent` says whether its owner can collect it right now. */
 export function rentFor(game: GameState, name: string, diceTotal?: number): number {
   const prop = getProperty(name);
   const owner = ownerOf(game, name);

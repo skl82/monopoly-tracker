@@ -77,6 +77,7 @@ export default function MonopolyCashTracker() {
   // For the arrows on the phones' leaderboard
   const [ranks, setRanks] = useState<RankMove>(NO_RANKS);
   const [supply, setSupply] = useState<Supply>(DEFAULT_SUPPLY);
+  const [jailRent, setJailRent] = useState(true);
   const rulesRef = useRef<HTMLDivElement | null>(null);
   const [hudMenuOpen, setHudMenuOpen] = useState<boolean>(false);
   const [diceTotal, setDiceTotal] = useState<number | null>(null);
@@ -120,6 +121,7 @@ export default function MonopolyCashTracker() {
           setMortgages(parsed.mortgages ?? {});
           setEvenBuildEnforced(parsed.evenBuildEnforced ?? true);
           setSupply(parsed.supply ?? DEFAULT_SUPPLY);
+          setJailRent(parsed.jailRent ?? true);
           setRanks(parsed.ranks?.now ? parsed.ranks : NO_RANKS);
           setTakeovers(parsed.takeovers ?? []);
           setCenterPot(parsed.centerPot ?? 0);
@@ -147,12 +149,12 @@ export default function MonopolyCashTracker() {
       return;
     }
     try {
-      const payload = { players, startingCash, history, customChips, levels, mortgages, evenBuildEnforced, supply, ranks, takeovers, centerPot, theme };
+      const payload = { players, startingCash, history, customChips, levels, mortgages, evenBuildEnforced, supply, jailRent, ranks, takeovers, centerPot, theme };
       localStorage.setItem(LS_KEY, JSON.stringify(payload));
     } catch (e) {
       console.error("Save error", e);
     }
-  }, [players, startingCash, history, customChips, levels, mortgages, evenBuildEnforced, supply, ranks, takeovers, centerPot, theme]);
+  }, [players, startingCash, history, customChips, levels, mortgages, evenBuildEnforced, supply, jailRent, ranks, takeovers, centerPot, theme]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -229,8 +231,8 @@ export default function MonopolyCashTracker() {
   // newest game, so two phone messages that land before a re-render don't work from the same copy.
   const tableRef = useRef<Table>({ game: { players: [], levels: {}, mortgages: {}, evenBuildEnforced: true }, requests: [], bank: [], pot: 0 });
   const table = useMemo<Table>(
-    () => ({ game: { players, levels, mortgages, evenBuildEnforced, supply }, requests, bank: bankAsks, pot: centerPot, ranks: ranks.before, takeovers }),
-    [players, levels, mortgages, evenBuildEnforced, supply, requests, bankAsks, centerPot, ranks, takeovers]
+    () => ({ game: { players, levels, mortgages, evenBuildEnforced, supply, jailRent }, requests, bank: bankAsks, pot: centerPot, ranks: ranks.before, takeovers }),
+    [players, levels, mortgages, evenBuildEnforced, supply, jailRent, requests, bankAsks, centerPot, ranks, takeovers]
   );
   useLayoutEffect(() => {
     tableRef.current = table;
@@ -364,8 +366,8 @@ export default function MonopolyCashTracker() {
   };
 
   /** For someone whose phone isn't around to do it. */
-  const settleJail = (playerId: string) => {
-    const { game, txns } = rules.setJail(tableRef.current.game, playerId, undefined, "Marked out of jail by the banker");
+  const markJail = (playerId: string, inJail: boolean) => {
+    const { game, txns } = rules.setJail(tableRef.current.game, playerId, inJail ? 0 : undefined, `Marked ${inJail ? "in" : "out of"} jail by the banker`);
     commit({ ...tableRef.current, game }, txns);
   };
 
@@ -409,6 +411,7 @@ export default function MonopolyCashTracker() {
     mortgages,
     evenBuildEnforced,
     supply,
+    jailRent,
     ranks,
     takeovers,
     centerPot,
@@ -472,6 +475,7 @@ export default function MonopolyCashTracker() {
       setMortgages(data.mortgages ?? {});
       setEvenBuildEnforced(data.evenBuildEnforced ?? true);
       setSupply(data.supply ?? DEFAULT_SUPPLY);
+      setJailRent(data.jailRent ?? true);
       setRanks(data.ranks?.now ? data.ranks : NO_RANKS);
       setTakeovers(data.takeovers ?? []);
       setCenterPot(data.centerPot ?? 0);
@@ -537,6 +541,7 @@ export default function MonopolyCashTracker() {
     if (!owner) return alert("Property is unowned.");
     if (owner.id === payer.id) return alert("They own this property—no rent.");
     if (isMortgaged(prop.name)) return alert("Property is mortgaged—no rent.");
+    if (rules.jailStopsRent(game(), owner)) return alert(`${owner.name} is in jail, so there's no rent.`);
     if (prop.kind === "utility" && !(dice > 0)) return alert("Enter the dice roll in the corner first.");
     const amount = rules.rentFor(game(), prop.name, dice);
     const clear = () => setRentForm({ playerId: "", property: "", diceTotal: "" });
@@ -883,6 +888,7 @@ export default function MonopolyCashTracker() {
                 />
               </label>
               <p className="mt-2 text-[11px] text-slate-500">Keeps house builds balanced across each color set (Monopoly rules). Enabled by default.</p>
+              <JailRentField on={jailRent} onChange={setJailRent} />
               <SupplyFields supply={supply} onChange={setSupply} />
             </div>
           )}
@@ -1048,6 +1054,7 @@ export default function MonopolyCashTracker() {
                 />
               </label>
               <p className="mt-1 text-xs text-slate-500">Keeps house builds balanced across color sets.</p>
+              <JailRentField on={jailRent} onChange={setJailRent} />
               <SupplyFields supply={supply} onChange={setSupply} />
             </div>
             <label className="mt-4 flex items-center justify-between border-t border-slate-200 pt-4 text-sm font-medium">
@@ -1209,7 +1216,8 @@ export default function MonopolyCashTracker() {
                   <PlayerCard
                     player={p}
                     worth={rules.worthOf(table.game, p).total}
-                    onLeaveJail={() => settleJail(p.id)}
+                    jailMatters={!jailRent}
+                    onJail={(inJail) => markJail(p.id, inJail)}
                     selected={selectedId === p.id}
                     onSelect={() => setSelectedId(p.id)}
                     onRemove={() => removePlayer(p.id)}
@@ -1584,6 +1592,18 @@ export default function MonopolyCashTracker() {
 
 // ===== Game Rules =====
 /** Houses and hotels in the box. A standard set has 32 and 12, but not every set is standard. */
+function JailRentField({ on, onChange }: { on: boolean; onChange: (next: boolean) => void }) {
+  return (
+    <div className="mt-3 border-t border-slate-200 pt-3">
+      <label className="flex items-center justify-between text-[12px] font-semibold text-slate-700">
+        <span>Collect rent while in jail</span>
+        <input type="checkbox" className="h-4 w-4 accent-emerald-600" checked={on} onChange={(e) => onChange(e.target.checked)} />
+      </label>
+      <p className="mt-2 text-[11px] text-slate-500">On in the official rules. Turn it off and nobody pays rent to a player who's in jail.</p>
+    </div>
+  );
+}
+
 function SupplyFields({ supply, onChange }: { supply: Supply; onChange: (next: Supply) => void }) {
   return (
     <div className="mt-3 border-t border-slate-200 pt-3">
@@ -1692,7 +1712,8 @@ function OutCard({ player, onRemove }: { player: Player; onRemove: () => void })
 function PlayerCard({
   player,
   worth,
-  onLeaveJail,
+  jailMatters,
+  onJail,
   selected,
   onSelect,
   onRemove,
@@ -1716,7 +1737,9 @@ function PlayerCard({
   player: Player;
   /** Cash, properties and buildings. */
   worth: number;
-  onLeaveJail: () => void;
+  /** Jail stops rent in this game, so the banker can put someone in without a phone. */
+  jailMatters: boolean;
+  onJail: (inJail: boolean) => void;
   selected: boolean;
   onSelect: () => void;
   onRemove: () => void;
@@ -1785,16 +1808,16 @@ function PlayerCard({
           <div className="text-xl font-semibold">{player.name}</div>
         </div>
         <div className="flex items-center gap-2">
-          {player.jail !== undefined && (
+          {(player.jail !== undefined || jailMatters) && (
             <button
-              className="rounded-md bg-slate-200 px-2 py-1 text-xs font-semibold ring-1 ring-slate-300"
+              className={`rounded-md px-2 py-1 text-xs font-semibold ring-1 ring-slate-300 ${player.jail !== undefined ? "bg-slate-200" : "bg-surface hover:bg-slate-50"}`}
               onClick={(e) => {
                 e.stopPropagation();
-                onLeaveJail();
+                onJail(player.jail === undefined);
               }}
-              title="Players get themselves out on their phones. Click to mark them as out."
+              title={player.jail !== undefined ? "Players get themselves out on their phones. Click to mark them as out." : "Mark them as in jail"}
             >
-              In jail ✕
+              {player.jail !== undefined ? "In jail ✕" : "Jail"}
             </button>
           )}
           <button

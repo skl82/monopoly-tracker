@@ -484,3 +484,20 @@ test("made-up plans, jail moves and takeovers are ignored", () => {
     do: "raise", properties: ["Boardwalk"], houses: [{ color: "brown", changes: { "Baltic Avenue": -1 } }], pay: "r",
   });
 });
+
+test("the jail rent rule stops rent for a player in jail, and only then", () => {
+  const ask: PhoneAction = { do: "rent", payerId: "ben", property: "Boardwalk" };
+  const jailed = run(start(), "ana", { do: "jail", how: "in" }).table;
+  assert.equal(run(jailed, "ana", ask).table.requests[0].amount, 50, "older saves keep the official rule");
+  const strict = (t: Table): Table => ({ ...t, game: { ...t.game, jailRent: false } });
+  assert.match(refused(strict(jailed), "ana", ask), /in jail/);
+  run(strict(start()), "ana", ask);
+  const out = run(strict(jailed), "ana", { do: "jail", how: "card" }).table;
+  run(out, "ana", ask);
+  // Rent they asked for before going to jail is still owed.
+  const owed = run(run(strict(start()), "ana", ask).table, "ana", { do: "jail", how: "in" }).table;
+  assert.equal(run(owed, "ben", { do: "pay", requestId: owed.requests[0].id }).table.game.players[0].cash, 550);
+  // Someone in jail still pays rent to others.
+  run(strict(jailed), "ben", { do: "rent", payerId: "ana", property: "Baltic Avenue" });
+  assert.equal(viewFor(strict(jailed), "ben")!.jailRent, false);
+});

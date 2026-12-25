@@ -12,6 +12,7 @@ import {
   JAIL_FINE,
   JAIL_ROLLS,
   isMortgaged,
+  jailStopsRent,
   levelOf,
   money,
   mortgage,
@@ -251,6 +252,7 @@ export function act(table: Table, playerId: string, action: PhoneAction): TableO
       if (!payer || payer.id === playerId) return no("Pick another player.");
       if (payer.out) return no(`${payer.name} is out of the game.`);
       if (isMortgaged(game, prop.name)) return no(`${prop.name} is mortgaged, so there's no rent.`);
+      if (jailStopsRent(game, me)) return no("You're in jail, so you can't collect rent.");
       let dice: number | undefined;
       if (prop.kind === "utility") {
         dice = action.dice;
@@ -514,6 +516,7 @@ export type PhoneView = {
   mortgages: Record<string, boolean>;
   evenBuildEnforced: boolean;
   supply?: Supply;
+  jailRent?: boolean;
   owe: RentRequest[];
   asked: RentRequest[];
   bank: BankRequest[];
@@ -589,6 +592,7 @@ export function viewFor(table: Table, playerId: string, history: Txn[] = []): Ph
     mortgages: game.mortgages,
     evenBuildEnforced: game.evenBuildEnforced,
     supply: game.supply,
+    jailRent: game.jailRent,
     owe: requests.filter((r) => r.payerId === playerId),
     asked: requests.filter((r) => r.ownerId === playerId),
     bank: openBank(table).filter((b) => b.playerId === playerId),
@@ -604,4 +608,5 @@ export const gameFromView = (view: PhoneView): GameState => ({
   mortgages: view.mortgages,
   evenBuildEnforced: view.evenBuildEnforced,
   supply: view.supply,
+  jailRent: view.jailRent,
 });
