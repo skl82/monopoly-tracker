@@ -1,5 +1,5 @@
-import { levelOf, money, mostTheyCanRaise, playerById, setNames, totalHouses, unmortgageCost } from "../game/rules.ts";
-import { housesPrice, housesText, openBank, tryBank, type BankRequest, type RentRequest, type Table } from "../game/table.ts";
+import { levelOf, money, mortgageInterest, mortgageValue, mostTheyCanRaise, playerById, setNames, totalHouses, unmortgageCost } from "../game/rules.ts";
+import { buildingsText, housesPrice, liftText, openBank, openTakeovers, takeoverCost, tryBank, type BankRequest, type RentRequest, type Table, type Takeover } from "../game/table.ts";
 
 /**
  * What players have asked for from their phones and nobody has answered yet. Mortgages to lift and houses
@@ -11,20 +11,42 @@ export default function Requests({
   onDismiss,
   onOut,
   onBank,
+  onTakeover,
 }: {
   table: Table;
   onPay: (r: RentRequest) => void;
   onDismiss: (r: RentRequest) => void;
   onOut: (r: RentRequest) => void;
   onBank: (b: BankRequest, approve: boolean) => void;
+  onTakeover: (t: Takeover, lift: string[]) => void;
 }) {
   const { requests } = table;
   const bank = openBank(table);
-  if (requests.length + bank.length === 0) return null;
+  const takeovers = openTakeovers(table);
+  if (requests.length + bank.length + takeovers.length === 0) return null;
   return (
     <section className="mb-4 rounded-xl bg-amber-50 p-3 shadow-sm ring-1 ring-amber-200">
-      <h2 className="mb-2 text-sm font-semibold">Requests from phones</h2>
+      <h2 className="mb-2 text-sm font-semibold">Waiting for an answer</h2>
       <ul className="space-y-2">
+        {takeovers.map((t) => {
+          const player = playerById(table.game, t.playerId)!;
+          const [keep, all] = [takeoverCost(t, []), takeoverCost(t, t.properties)];
+          return (
+            <li key={t.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+              <span>
+                <b>{player.name}</b> got {t.from}'s mortgaged {t.properties.join(", ")}. Lift {t.properties.length === 1 ? "it" : "them"} now, or pay 10% to keep {t.properties.length === 1 ? "it" : "them"} mortgaged.
+              </span>
+              <span className="flex gap-2">
+                <button className="rounded-md bg-emerald-600 px-3 py-1 text-xs font-semibold text-white hover:bg-emerald-700" title={liftText(all.principal, all.interest)} onClick={() => onTakeover(t, t.properties)}>
+                  Lift for {money(all.principal + all.interest)}
+                </button>
+                <button className="rounded-md bg-surface px-3 py-1 text-xs ring-1 ring-slate-200 hover:bg-slate-50" onClick={() => onTakeover(t, [])}>
+                  Keep for {money(keep.interest)}
+                </button>
+              </span>
+            </li>
+          );
+        })}
         {bank.map((b) => {
           const player = playerById(table.game, b.playerId)!;
           const after = tryBank(table.game, b);
@@ -33,14 +55,14 @@ export default function Requests({
               <span>
                 <b>{player.name}</b> asked to{" "}
                 {b.kind === "lift" ? (
-                  <>lift the mortgage on {b.property} for {money(unmortgageCost(b.property))}.</>
+                  <>lift the mortgage on {b.property} for {money(unmortgageCost(b.property))} ({liftText(mortgageValue(b.property), mortgageInterest(b.property))}).</>
                 ) : (
-                  <>{totalHouses(b.changes) > 0 ? "buy" : "sell"} <b>{housesText(b.color, totalHouses(b.changes))}</b> for {money(housesPrice(b.color, totalHouses(b.changes)))}.</>
+                  <>{totalHouses(b.changes) > 0 ? "buy" : "sell"} <b>{buildingsText(table.game, b.color, b.changes)}</b> for {money(housesPrice(b.color, totalHouses(b.changes)))}.</>
                 )}
                 {!after.ok && ` ${after.reason}`}
                 {after.ok && b.kind === "houses" && (
                   <span className="block text-xs text-slate-500">
-                    Houses after: {setNames(b.color).map((n) => `${n} ${levelOf(after.game, n) === 5 ? "hotel" : levelOf(after.game, n)}`).join(", ")}
+                    After: {setNames(b.color).map((n) => `${n} ${levelOf(after.game, n) === 5 ? "hotel" : levelOf(after.game, n)}`).join(", ")}
                   </span>
                 )}
               </span>
