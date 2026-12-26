@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { BankerLink, newSeat, type Seat } from "../src/net/bankerLink.ts";
 import { isLocalAddress, keepLocalCandidates } from "../src/net/localOnly.ts";
 import { answerPurpose, joinHash, offerPurpose, readJoinHash, type Credential } from "../src/net/messages.ts";
+import { RateLimit } from "../src/net/rateLimit.ts";
 import { newId, newKey, open, seal } from "../src/net/seal.ts";
 import { withPeerFields } from "../src/net/signal.ts";
 
@@ -46,6 +47,16 @@ test("handshakes carry the PeerJS fields the public server insists on", () => {
   assert.equal(withPeerFields("ANSWER", { gone: true }).sdp.type, "answer");
 });
 
+test("a rate limit allows a burst, then a steady trickle, for each player separately", () => {
+  const limit = new RateLimit(3, 1_000);
+  const allowed = (key: string, now: number, tries: number) => Array.from({ length: tries }, () => limit.allow(key, now)).filter(Boolean).length;
+  assert.equal(allowed("ana", 5_000, 100), 3);
+  assert.equal(allowed("ben", 5_000, 100), 3, "one player's flood doesn't cost another anything");
+  assert.equal(allowed("ana", 5_999, 100), 0);
+  assert.equal(allowed("ana", 6_000, 100), 1, "refused tries don't push it back");
+  assert.equal(allowed("ana", 60_000, 100), 3, "and it never saves up more than the burst");
+});
+
 test("a code works once, and the phone that used it gets back in with its own pass", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   type Fake = Record<string, unknown> & { sent: Record<string, unknown>[] };
@@ -83,7 +94,8 @@ test("a code works once, and the phone that used it gets back in with its own pa
   t.after(() => ([globals.WebSocket, globals.RTCPeerConnection] = real));
 
   let seat: Seat = newSeat("ana");
-  const bank = new BankerLink("ws://test", "bank", "token", [seat], { onMessage: () => {}, onJoined: () => {}, onChange: () => {}, onSeat: (s) => (seat = s) });
+  const heard: unknown[] = [];
+  const bank = new BankerLink("ws://test", "bank", "token", [seat], { onMessage: (_, m) => heard.push(m), onJoined: () => {}, onChange: () => {}, onSeat: (s) => (seat = s) });
   const settle = () => new Promise((done) => setImmediate(done));
 
   /** Tries to join. The phone's end of the connection, or null if the banker turned it away. */
@@ -134,5 +146,21 @@ test("a code works once, and the phone that used it gets back in with its own pa
   bank.setSeats([(seat = newSeat("ana"))]);
   assert.equal(await join(old.code), null);
   assert.equal(await join(old.pass!), null);
+
+  // Flooding: the first few moves count, the rest are dropped, and joining again doesn't reset that.
+  const flood = (phone: Awaited<ReturnType<typeof join>>) => {
+    for (let n = 0; n < 500; n++) phone!.say({ t: "act", n });
+  };
+  const flooder = await join(seat.code);
+  flood(flooder);
+  const some = heard.length;
+  assert.ok(some >= 10 && some < 20, `${some}`);
+  flooder!.say({ t: "kept" });
+  assert.equal(seat.pass?.from === seat.code.key, false, "its place in the game isn't affected");
+  flood(await join(seat.pass!));
+  assert.ok(heard.length < 20, `${heard.length}`);
+  let joined = 0;
+  for (let i = 0; i < 50; i++) if (await join(seat.pass!)) joined++;
+  assert.ok(joined < 10, `${joined}`);
   bank.close();
 });

@@ -2,6 +2,7 @@
 
 import { isLocalAddress, keepLocalCandidates } from "./localOnly.ts";
 import { PING_MS, SILENT_MS, answerPurpose, gatherDone, offerPurpose, type Credential, type Handshake, type ToPhone } from "./messages.ts";
+import { RateLimit } from "./rateLimit.ts";
 import { newId, newKey, open, seal } from "./seal.ts";
 import { Signal, type SignalMessage } from "./signal.ts";
 
@@ -13,6 +14,11 @@ export const newSeat = (playerId: string): Seat => ({ playerId, id: newId(), cod
 
 /** The seat with its code replaced, if a phone has already used it. */
 export const retireCode = (seat: Seat): Seat => (seat.pass?.from === seat.code.key ? { ...seat, code: newCredential() } : seat);
+
+// Far more than anyone taps, since the phone view waits for each answer. Extras are dropped, so a
+// tampered phone can't freeze the banker's page. Both are per player and outlast a reconnect.
+const BURST = 10;
+const EVERY_MS = 1_000;
 
 type Link = { pc: RTCPeerConnection; channel: RTCDataChannel; lastHeard: number };
 
@@ -31,6 +37,8 @@ export class BankerLink {
   private readonly events: BankerLinkEvents;
   private readonly links = new Map<string, Link>();
   private readonly pending = new Map<string, RTCPeerConnection>();
+  private readonly moves = new RateLimit(BURST, EVERY_MS);
+  private readonly joins = new RateLimit(BURST, EVERY_MS);
   private readonly timer: ReturnType<typeof setInterval>;
   private seats: Seat[];
   private reachable = false;
@@ -113,6 +121,7 @@ export class BankerLink {
     // Nothing happens until the message opens with this player's key.
     const offer = open(used.key, offerPurpose(this.id), payload?.box) as Handshake | null;
     if (!offer || typeof offer.sdp !== "string") return;
+    if (!this.joins.allow(seat.playerId)) return;
     const remote = keepLocalCandidates(offer.sdp);
 
     this.pending.get(seat.playerId)?.close();
@@ -167,7 +176,7 @@ export class BankerLink {
         const type = (message as { t?: unknown } | null)?.t;
         const seat = current();
         if (type === "kept") return seat && this.update(retireCode(seat));
-        if (type !== "pong") this.events.onMessage(playerId, message);
+        if (type !== "pong" && this.moves.allow(playerId)) this.events.onMessage(playerId, message);
       } catch {
         // Not JSON, so not from our phone view.
       }
