@@ -8,6 +8,7 @@ import ThemeToggle from "./ThemeToggle";
 import DeviceToggle from "./phone/DeviceToggle";
 import PhonesPanel from "./phone/PhonesPanel";
 import Requests from "./phone/Requests";
+import { useKeepAwake } from "./keepAwake.ts";
 import { usePhones } from "./phone/usePhones";
 import type { JSX } from "react";
 
@@ -207,6 +208,8 @@ export default function MonopolyCashTracker() {
   // ===== Derived =====
   const colors = theme === "dark" ? COLORS_ON_DARK : COLORS;
   const inGame = players.filter((p) => !p.out);
+  // From the second player until one is left. If this laptop sleeps, every phone loses its connection.
+  useKeepAwake(inGame.length > 1);
   const totalCash = useMemo(() => players.reduce((s, p) => s + p.cash, 0), [players]);
   const topBankroll = useMemo(() => {
     if (players.length === 0) return null;

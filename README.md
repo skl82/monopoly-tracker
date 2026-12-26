@@ -17,6 +17,7 @@ A convenient dashboard for Monopoly nights. Instead of shuffling paper money, ev
 - **Saves:** the current game autosaves on every change. Named saves keep the five most recent games.
 - **Phones:** players on the same Wi-Fi scan a code to see their own cash and properties, ask each other for rent, pay it, pay other players or the center pot, and mortgage. There's a leaderboard, a gallery of every property, and a jail window. Buying or selling houses and lifting a mortgage are requests the banker approves. The banker's browser runs the game and applies every change. See [Phones](#phones).
 - **Going out:** rent is paid in full or not at all. A player who is short sees what to mortgage or sell, already picked for them: single properties first, houses last. They can change the picks. If that still can't cover it they're out, and the player they owe gets everything. For each mortgaged property, the new owner lifts it now or pays the bank 10% to keep it mortgaged. Bills from the bank or center pot work the same way, except that the properties go back to the bank.
+- **Screens stay on:** the laptop and any phones that joined don't go to sleep during a game, as long as the site is the page in view. It starts with the second player and stops when one is left. The browser can refuse, for example on a low battery, and then the screen sleeps as usual. It needs `https` or `localhost`, so phones on `npm run dev:phones` don't get it.
 - **Dark mode:** follows your system the first time, with a button at the end of the toolbar to switch (under Game Rules in the narrow-screen menu).
 - **Mobile layout:** below 768px the toolbar folds into a "Game controls" menu so it works on a phone at the table.
 
@@ -39,7 +40,7 @@ The top bar has a switch: the laptop icon is **Laptop only** (how every session 
 
 - **How they connect:** WebRTC, straight between the phone and the banker's browser. A PeerServer introduces them (the free public one at `0.peerjs.com` by default, or your own through `VITE_SIGNAL_URL`). It sees each device's public IP address, like any site you visit, and encrypted messages it can't read.
 - **Same Wi-Fi:** no STUN or TURN servers are used, and both ends throw away any address that isn't local, so there's no route in from outside. A VPN that joins two networks can still count as local. Some guest and campus networks stop devices from reaching each other, and then phones can't join.
-- **Who can do what:** each code belongs to one player. Phones only send requests. The banker's browser checks who sent it and works out the amount itself.
+- **Who can do what:** each code belongs to one player. Phones only send requests. The banker's browser checks who sent it and works out the amount itself. Each player can send ten requests at once and then one a second. Any beyond that are dropped, so a tampered phone can't swamp the banker.
 - **Codes work once:** the first phone to use a code gets a private pass, which it uses to reconnect, and the banker's screen moves on to a fresh code. A photo of a used code is worthless. Scanning the current one moves that player to a new phone.
 - **What's kept:** nothing. Codes and passes live in the banker's tab and are gone when it closes, refreshes, starts a new game or goes back to Laptop only. A phone that reloads scans again. The banker's autosave and named saves work as before and hold no codes.
 - **Leaderboard:** the chip around a player's name shows their rank by net worth: cash, properties at their price (half if mortgaged) and buildings at cost. Tap it for everyone's, and tap a player for their properties. It updates as money and properties move, and the arrows show who just went up or down. This means every phone can see what everyone has.
@@ -70,6 +71,7 @@ monopoly-tracker/
   src/game/rules.ts             # board data and every rule, shared by both views
   src/game/table.ts             # what a phone may ask for, and open requests
   src/phone/                    # the phone view, and the banker's Phones panel
+  src/keepAwake.ts              # keeps the screen on during a game, in both views
   src/net/                      # the connection: codes, encryption, local-only check
   src/db.ts                     # Dexie database for saved games
   src/main.tsx                  # entry point
