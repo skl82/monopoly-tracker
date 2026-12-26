@@ -17,6 +17,7 @@ A convenient dashboard for Monopoly nights. Instead of shuffling paper money, ev
 - **Saves:** the current game autosaves on every change. Named saves keep the five most recent games.
 - **Phones:** players on the same Wi-Fi scan a code to see their own cash and properties, ask each other for rent, pay it, pay other players or the center pot, and mortgage. There's a leaderboard, a gallery of every property, and a jail window. Buying or selling houses and lifting a mortgage are requests the banker approves. The banker's browser runs the game and applies every change. See [Phones](#phones).
 - **Going out:** rent is paid in full or not at all. A player who is short sees what to mortgage or sell, already picked for them: single properties first, houses last. They can change the picks. If that still can't cover it they're out, and the player they owe gets everything. For each mortgaged property, the new owner lifts it now or pays the bank 10% to keep it mortgaged. Bills from the bank or center pot work the same way, except that the properties go back to the bank.
+- **Screens stay on:** the laptop and any phones that joined don't go to sleep during a game, as long as the site is the page in view. It starts with the second player and stops when one is left. The browser can refuse, for example on a low battery, and then the screen sleeps as usual. It needs `https` or `localhost`, so phones on `npm run dev:phones` don't get it.
 - **Dark mode:** follows your system the first time, with a button at the end of the toolbar to switch (under Game Rules in the narrow-screen menu).
 - **Mobile layout:** below 768px the toolbar folds into a "Game controls" menu so it works on a phone at the table.
 
@@ -70,6 +71,7 @@ monopoly-tracker/
   src/game/rules.ts             # board data and every rule, shared by both views
   src/game/table.ts             # what a phone may ask for, and open requests
   src/phone/                    # the phone view, and the banker's Phones panel
+  src/keepAwake.ts              # keeps the screen on during a game, in both views
   src/net/                      # the connection: codes, encryption, local-only check
   src/db.ts                     # Dexie database for saved games
   src/main.tsx                  # entry point

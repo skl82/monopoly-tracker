@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useKeepAwake } from "../keepAwake.ts";
 import { newMoney, type MoneyChip, type PhoneAction, type PhoneView } from "../game/table.ts";
 import type { JoinCode } from "../net/messages.ts";
 import { PhoneLink, type PhoneStatus } from "../net/phoneLink.ts";
@@ -18,6 +19,9 @@ export default function PhonePlayer({ code }: { code: JoinCode | null }) {
   const [busy, setBusy] = useState(false);
   const link = useRef<PhoneLink | null>(null);
   const waiting = useRef<{ n: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+
+  // While this player is in a game that isn't over. The view stays during a short reconnect and goes when it gives up.
+  useKeepAwake(!!view && !view.me.out && view.others.some((p) => !p.out));
 
   const settle = useCallback(() => {
     if (waiting.current) clearTimeout(waiting.current.timer);
